@@ -1,6 +1,6 @@
 """Isolated dual CH32 test. Check source sequence against SQLite, not just RX sequence."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import json
 from pathlib import Path
 import sqlite3
@@ -66,7 +66,7 @@ def measure(tx, rx, bitrate, fps, path):
         c.close()
     after = cmd(rx, "get_status")
     delta = {k: after[k] - before[k] for k in ("fifo_overruns", "rx_drops", "usb_failures", "rx_seq")}
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         ids = [int.from_bytes(bytes.fromhex(data)[:4], "little") for data, in
                db.execute("SELECT data_hex FROM events WHERE kind='rx' ORDER BY rowid")]
     print(bitrate, fps, "actual", round(count/elapsed, 1), "ACK", ack, "saved", len(ids),

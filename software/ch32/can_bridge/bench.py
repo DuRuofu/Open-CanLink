@@ -14,10 +14,20 @@ def port(vid, pid):
 
 
 def read(p, timeout=1):
+    # readline() issues one overlapped ReadFile per byte on Windows. Keep
+    # partial lines and any additional frames from the same CDC transfer.
+    if not hasattr(p, "_bench_buffer"):
+        p._bench_buffer = bytearray()
+    buf = p._bench_buffer
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        line = p.readline().strip()
-        if line:
+        pos = buf.find(b"\n")
+        if pos < 0:
+            buf.extend(p.read(p.in_waiting or 1))
+            continue
+        line = buf[:pos]
+        del buf[:pos + 1]
+        if line.strip():
             return json.loads(line)
     return None
 

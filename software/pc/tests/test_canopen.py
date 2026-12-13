@@ -80,7 +80,7 @@ class DecodeTests(unittest.TestCase):
     def test_custom_mapping(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test.json"
-            items = json.loads(DEMO.read_text())
+            items = json.loads(DEMO.read_text(encoding="utf-8"))
             item = items[0]
             item.update(id=0x321, node=7, pdo="TPDO4")
             item["signals"] = [dict(name="flag", bit=7, width=2)]

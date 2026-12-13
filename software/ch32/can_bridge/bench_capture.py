@@ -2,6 +2,7 @@
 Run with PYTHONPATH=../../pc and the desktop Python interpreter.
 """
 import argparse
+from contextlib import closing
 import csv
 import json
 import os
@@ -61,8 +62,19 @@ def run(peer, target, folder, rate, seconds):
         wait(.15)
         cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
         started = time.monotonic()
+        cpu = time.process_time()
+        previous = started
+        longest = 0
+        report = started + 60
         i = 0
         while time.monotonic() - started < seconds:
+            now = time.monotonic()
+            longest = max(longest, now - previous)
+            previous = now
+            if now >= report:
+                print("elapsed", round(now-started), window.recording.capture.summary(),
+                      "max heartbeat gap ms", round(longest*1000, 1), flush=True)
+                report += 60
             cmd(peer, "heartbeat", rid=85)
             if i == 20:
                 tab.btn_pause.click()
@@ -78,6 +90,8 @@ def run(peer, target, folder, rate, seconds):
         assert 900 < fps < 1100 and 10 < load < 28, (fps, load)
         cmd(peer, "periodic_stop_all", rid=86)
         elapsed = time.monotonic() - started
+        print("CPU % of one core", round(100*(time.process_time()-cpu)/elapsed, 2),
+              "max heartbeat gap ms", round(longest*1000, 1), flush=True)
         manager.send('{"cmd":"get_status"}\n')
         wait(.3)
         tab.btn_record.click()
@@ -85,7 +99,7 @@ def run(peer, target, folder, rate, seconds):
         while window.recording.capture and time.monotonic() < deadline:
             wait(.05)
         assert window.recording.capture is None
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             summary = json.loads(db.execute("SELECT value FROM metadata WHERE key='end'").fetchone()[0])
             # Stream checks so hours of capture never need to fit in RAM.
@@ -121,6 +135,7 @@ def run(peer, target, folder, rate, seconds):
             assert not any(summary[k] for k in ("overruns", "usb_failures", "device_drops", "command_overflows"))
         out = path.with_suffix(".csv")
         export_csv(path, out)
+        print("SQLite bytes", path.stat().st_size, "CSV bytes", out.stat().st_size, flush=True)
         with out.open(encoding="utf-8-sig") as f:
             assert sum(1 for _ in csv.reader(f)) == count + 1
         for ext in (False, True):

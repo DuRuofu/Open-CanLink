@@ -1,4 +1,5 @@
 import csv
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -111,6 +112,6 @@ os._exit(1)
 """
         r = subprocess.run([sys.executable, "-c", program, str(self.path), frame(1)])
         self.assertEqual(r.returncode, 1)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone()[0], 1)
             self.assertIsNone(db.execute("SELECT value FROM metadata WHERE key='end'").fetchone())

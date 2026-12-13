@@ -60,8 +60,14 @@ def measure(tx, rx, period, seconds):
         if time.monotonic() - last >= .05:
             cmd(tx, "heartbeat", rid=period)
             last = time.monotonic()
-        frame = read(rx, .1)
+        frame = read(rx, .1 if period < 100 else .04)
+        if frame is None and period == 100:
+            # Keep renewing the lease between the slower 100 ms frames.
+            continue
         assert frame and frame.get("data") == [period], frame
+        if stamps:
+            assert frame["seq"] == (previous + 1) & 0xffffffff, frame
+        previous = frame["seq"]
         stamps.append(frame["timestamp_us"])
     cmd(tx, "periodic_stop_all", rid=50)
     while read(rx, .05):
@@ -129,7 +135,7 @@ if __name__ == "__main__":
                 cmd(p, "set_filter", filter=[])
                 cmd(p, "set_bitrate", bitrate=500000)
                 cmd(p, "can_start")
-            for period in (1, 5, 10):
+            for period in (1, 5, 10, 20, 50, 100):
                 measure(*pair, period, 2.5)
             drop_dtr(*pair)
             stall(*pair)
