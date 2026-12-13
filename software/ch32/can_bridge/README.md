@@ -68,3 +68,11 @@ CAN1 所有接收过滤器分配至 FIFO1。RX1 独立中断最多一次取三�
 PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_capture.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
 PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_numbered.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
 ```
+
+## CANopen 双板模拟
+
+仅在两块独立互连的 CH32 v0.6.1 上运行，禁止连接真实驱动器或其他总线节点。脚本会清空过滤器、使用 500 kbit/s 正常模式并由第一块板模拟两个节点以及 SDO 客户端，第二块板提供 ACK 并通过真实 Qt 接收链路分析。运行结束双方停 CAN。示例仅验证解析逻辑。
+
+```sh
+PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_canopen.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
+```

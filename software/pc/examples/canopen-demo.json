@@ -1,0 +1,11 @@
+[
+  {
+    "id": 385,
+    "node": 1,
+    "pdo": "TPDO1",
+    "signals": [
+      {"name": "示例转速", "bit": 0, "width": 16, "signed": true, "scale": 0.1, "unit": " rpm"},
+      {"name": "示例计数", "bit": 16, "width": 16}
+    ]
+  }
+]

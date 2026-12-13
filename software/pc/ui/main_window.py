@@ -15,6 +15,7 @@ from .serial_panel import SerialPanel
 from .log_panel import LogPanel
 from .tab_widget import TabWidget
 from .tabs.can_tab import CanTab
+from .tabs.canopen_tab import CanOpenTab
 from .tabs.quick_cmd_tab import QuickCmdTab
 from .tabs.filter_tab import FilterTab
 from core.can_protocol import DeviceInfo, build_get_info
@@ -114,13 +115,15 @@ class MainWindow(QWidget):
         self.log_panel = LogPanel()
         left_layout.addWidget(self.log_panel, stretch=1)
 
-        # 右侧: 三个功能页面
+        # 右侧功能页面
         self.can_tab = CanTab()
         self.tab_widget.add_tab(self.can_tab, "CAN 收发")
         self.quick_cmd_tab = QuickCmdTab()
         self.tab_widget.add_tab(self.quick_cmd_tab, "快捷指令")
         self.filter_tab = FilterTab()
         self.tab_widget.add_tab(self.filter_tab, "过滤器")
+        self.canopen_tab = CanOpenTab()
+        self.tab_widget.add_tab(self.canopen_tab, "CANopen")
 
         splitter.addWidget(left_widget)
         splitter.addWidget(self.tab_widget)
@@ -186,6 +189,8 @@ class MainWindow(QWidget):
         self.log_panel.btn_clear.clicked.connect(self._log_manager.clear)
         self.log_panel.btn_save.clicked.connect(self._on_save_log)
 
+        self.can_tab.frame_received.connect(self.canopen_tab.receive)
+        self.can_tab.bus_active.connect(self.canopen_tab.set_live)
         self.can_tab.send_requested.connect(self.send_data)
         self.can_tab.add_to_quick_cmd.connect(self.quick_cmd_tab.add_from_can_tab)
         self.can_tab.running_changed.connect(self.quick_cmd_tab.set_connected)

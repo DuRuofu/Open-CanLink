@@ -32,6 +32,8 @@ BITRATE_VALUES = {"125K": 125000, "250K": 250000, "500K": 500000, "1M": 1000000}
 class CanTab(QWidget):
     """Merged CAN monitor + send page."""
 
+    frame_received = Signal(object)
+    bus_active = Signal(bool)
     running_changed = Signal(bool)
     response = Signal(object)
     device_info = Signal(object)
@@ -336,6 +338,7 @@ class CanTab(QWidget):
 
     def _set_running(self, running):
         self.running = running
+        self.bus_active.emit(running)
         self.btn_send.setEnabled(self.can_transmit)
         self.running_changed.emit(self.can_transmit)
         self.periodic.reset(self.can_transmit and self.supported)
@@ -411,6 +414,7 @@ class CanTab(QWidget):
         for line in lines:
             msg = parse_message(line)
             if isinstance(msg, CanFrame):
+                self.frame_received.emit(msg)
                 self._add_frame(msg)
             elif isinstance(msg, CommandResponse):
                 self._on_response(msg)
