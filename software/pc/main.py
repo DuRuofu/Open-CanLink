@@ -40,4 +40,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        if sys.platform != "win32" or sys.stderr is not None or getattr(sys, "frozen", False):
+            raise
+        import ctypes
+        import traceback
+        ctypes.windll.user32.MessageBoxW(None, traceback.format_exc(), "Open-CanLink 启动失败", 0x10)
+        sys.exit(1)

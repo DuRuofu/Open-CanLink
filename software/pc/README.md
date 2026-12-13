@@ -18,7 +18,7 @@
 - 周期任务要求 CH32 v0.4.0 及以上上报 periodic_v2。旧固件和 ESP32 的周期操作禁用。出现“状态未知”时请点 **全部停止** 并检查确认。不要用停止发送代替驱动器停机保护。
 - **周期发送** 展开周期配置和列表。右上角 **工具** 可刷新设备信息、查询总线状态。
 - 启动 CAN 后点击 **录制** 持续写入 SQLite。暂停、清表和切换页面不影响录制。**快照** 仅保存当前表格，完整 CSV 请使用 **工具 → 录制文件导出 CSV**。详见[录制与恢复](../../docs/pc_upper_computer.md#连续录制与恢复)。
-- **波形** 页支持[四路实时信号、单位换算及 SQLite 离线回放](../../docs/pc_upper_computer.md#波形与离线回放)。双击总线分析页的数据字节可以快速添加信号。
+- **波形** 页支持[四路实时信号、单位换算及 SQLite 离线回放](../../docs/pc_upper_computer.md#波形与离线回放)。双击总线分析页的数据字节可以快速添加信号。离线回放期间禁用主动发送，包括快捷指令和 SDO。若有周期任务或待确认的周期命令，进入回放时会请求停止 CAN。退出回放不会自动重启任务。
 - **总线分析** 页提供[ID 聚合、变化高亮、周期与抖动、接收负载估算和筛选导出](../../docs/pc_upper_computer.md#总线分析)。
 - **CANopen** 页提供[对象字典和 SDO 读取](../../docs/pc_upper_computer.md#canopen-对象字典)及[被动分析及离线脚本](../../docs/pc_upper_computer.md#canopen-被动分析)，可导入[示例 PDO 映射](examples/canopen-demo.json)。
 - 右上角 **外观** 支持跟随系统、浅色、深色，选择会保存在本机。
@@ -29,7 +29,7 @@
 
 CH32 版本定义在 [version.h](../ch32/can_bridge/User/version.h)。每次 `dev.sh build` 会校验并同步应用升级包至 [firmware/can_bridge.iap](firmware/can_bridge.iap)。将它与上位机源码一同纳入版本控制，Windows 构建机就不需要配置 WCH。不会打入引导程序或整片镜像。
 
-Mac 上检测到默认 WCH 工具链或设置了 WCH_ROOT 时，双击构建会先重新编译 CH32。其他情况默认优先使用本机 CH32 obj 下的升级包，找不到时使用已同步的包。发布时可显式指定来源。在本目录执行以下命令。
+Windows 默认使用已同步的包，避免误用 obj 中的旧文件。Mac 上检测到默认 WCH 工具链或设置了 WCH_ROOT 时，双击构建会先重新编译 CH32，否则优先使用本机 CH32 obj 下的升级包，找不到时使用已同步的包。发布时可显式指定来源。在本目录执行以下命令。
 
 ```sh
 uv run python tools/sync_firmware.py               # 同步本机 CH32 构建结果

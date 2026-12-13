@@ -16,7 +16,8 @@ def main():
     args = parser.parse_args()
     if args.rebuild:
         subprocess.run(["bash", "dev.sh", "build"], cwd=BRIDGE, check=True)
-    source = args.firmware or (BUNDLED if args.bundled or not SOURCE.exists() else SOURCE)
+    use_bundle = args.bundled or (os.name == "nt" and not args.rebuild) or not SOURCE.exists()
+    source = args.firmware or (BUNDLED if use_bundle else SOURCE)
     print("Firmware source:", source, flush=True)
     sync(source)
     env = dict(os.environ, PYINSTALLER_CONFIG_DIR=str(ROOT / "build" / "cache"))

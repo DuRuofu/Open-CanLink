@@ -28,6 +28,13 @@ python -m venv .venv || goto failed
 "%PY%" -m pip install pyserial==3.5 PySide6==6.9.1 || goto failed
 
 :launch
+if not exist ".venv\Scripts\pythonw.exe" goto console
+"%PY%" -c "import main" || goto failed
+start "" ".venv\Scripts\pythonw.exe" main.py || goto failed
+popd
+exit /b 0
+
+:console
 "%PY%" main.py || goto failed
 popd
 exit /b 0

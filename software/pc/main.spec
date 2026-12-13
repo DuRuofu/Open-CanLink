@@ -9,11 +9,26 @@ from core.firmware import BUNDLED, versions
 versions(BUNDLED.read_bytes())
 name = "Open-CanLink"
 mac = sys.platform == "darwin"
+version = None
+if sys.platform == "win32":
+    from PyInstaller.utils.win32 import versioninfo as vi
+    number = tuple(map(int, APP_VERSION.split("."))) + (0,)
+    version = vi.VSVersionInfo(
+        ffi=vi.FixedFileInfo(filevers=number, prodvers=number, fileType=1, OS=0x40004),
+        kids=[
+            vi.StringFileInfo([vi.StringTable("040904b0", [
+                vi.StringStruct("FileDescription", name),
+                vi.StringStruct("ProductName", name),
+                vi.StringStruct("FileVersion", APP_VERSION),
+                vi.StringStruct("ProductVersion", APP_VERSION),
+            ])]),
+            vi.VarFileInfo([vi.VarStruct("Translation", [1033, 1200])]),
+        ])
 a = Analysis(["main.py"], datas=[("examples/waveform-demo.json", "examples"), ("pyproject.toml", "."), ("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware")])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [] if mac else a.binaries, [] if mac else a.datas,
           exclude_binaries=mac, name=name, console=False, upx=False,
-          icon=None if mac else "logo.png")
+          icon=None if mac else "logo.png", version=version)
 if mac:
     files = COLLECT(exe, a.binaries, a.datas, name=name, upx=False)
     app = BUNDLE(files, name=name + ".app", icon="logo.png",
