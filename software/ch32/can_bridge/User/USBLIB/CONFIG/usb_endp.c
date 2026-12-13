@@ -52,6 +52,26 @@ void EP3_IN_Callback(void)
     USBD_Endp3_Busy = 0;
 }
 
+#ifdef IAP_APP
+#include "irq_guard.h"
+#include "command_handler.h"
+#include "usb_tx.h"
+
+bool usb_tx_packet(const uint8_t *data, uint16_t length)
+{
+    if (USBD_Endp3_Busy || bDeviceState != CONFIGURED) return false;
+    uint32_t mask = irq_save();
+    bool ready = !session_invalid() && !USBD_Endp3_Busy && bDeviceState == CONFIGURED;
+    if (ready) {
+        USBD_Endp3_Busy = 1;
+        if (length) UserToPMABufferCopy((uint8_t *)data, ENDP3_TXADDR, length);
+        SetEPTxCount(ENDP3, length);
+        SetEPTxStatus(ENDP3, EP_TX_VALID);
+    }
+    irq_restore(mask);
+    return ready;
+}
+#else
 /*
  * usb_cdc_send — bounded send to USB CDC host.
  *
@@ -87,6 +107,8 @@ int usb_cdc_send(const uint8_t *data, uint16_t len)
 
     return 0;
 }
+
+#endif
 
 /*
  * USBD_ENDPx_DataUp — original WCH API, kept for compatibility.

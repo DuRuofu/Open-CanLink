@@ -18,9 +18,13 @@ typedef struct {
     uint8_t          buf[RING_BUFFER_SIZE];
     volatile uint16_t head;   /* ISR writes */
     bool              discarding;
+    volatile bool     invalid;
+    volatile uint16_t boundary;
     volatile uint16_t tail;   /* main loop reads */
 } ring_buffer_t;
 
+void     ring_buffer_invalidate_isr(ring_buffer_t *rb);
+bool     ring_buffer_resync(ring_buffer_t *rb);
 void     ring_buffer_init(ring_buffer_t *rb);
 void     ring_buffer_write_isr(ring_buffer_t *rb, uint8_t byte);
 bool     ring_buffer_read(ring_buffer_t *rb, uint8_t *byte);

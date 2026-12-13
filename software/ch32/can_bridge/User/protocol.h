@@ -82,6 +82,7 @@ typedef struct {
  * @param c  Byte to feed
  */
 void protocol_feed_byte(char c);
+int json_format(char *out, size_t cap, const char *fmt, ...);
 
 /**
  * @brief Get the next available complete line.

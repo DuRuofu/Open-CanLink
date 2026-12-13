@@ -123,6 +123,7 @@ static void process(char *line, unsigned n)
         FLASH_Lock();
     } else if (n && line[0] == '!' && (n - 1) % 8 == 0) {
         unsigned bytes = (n - 1) / 2;
+        if (bytes > sizeof packet) goto fail;
         for (unsigned i = 0; i < bytes * 2; ++i) {
             char c = line[i + 1];
             unsigned digit = c >= '0' && c <= '9' ? c - '0' :

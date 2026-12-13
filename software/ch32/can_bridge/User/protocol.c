@@ -8,6 +8,7 @@
 #include "version.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <ctype.h>
 #include "protocol.h"
 
@@ -159,7 +160,7 @@ bool protocol_parse(const char *p, parsed_cmd_t *cmd)
     if (!take(&p, '}') || !take(&p, 0) || !(seen & NAME)) return false;
     if (cmd->rid && strcmp(name, "periodic_start") && strcmp(name, "periodic_stop") &&
         strcmp(name, "periodic_stop_all") && strcmp(name, "get_periodic") &&
-        strcmp(name, "heartbeat")) return false;
+        strcmp(name, "heartbeat") && strcmp(name, "set_filter")) return false;
     if (!strcmp(name, "periodic_stop_all")) cmd->cmd = CMD_PERIODIC_STOP_ALL;
     else if (!strcmp(name, "get_periodic")) cmd->cmd = CMD_GET_PERIODIC;
     else if (!strcmp(name, "heartbeat") && cmd->rid) cmd->cmd = CMD_HEARTBEAT;
@@ -206,12 +207,25 @@ bool protocol_parse(const char *p, parsed_cmd_t *cmd)
     return seen == NAME;
 }
 
-/* ---- JSON builders ---- */
+/* Never return a positive length for a partial JSON line. */
+int json_format(char *out, size_t cap, const char *fmt, ...)
+{
+    if (!cap || !out) return 0;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out, cap, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = 0;
+        return 0;
+    }
+    return n;
+}
 
 int protocol_build_response(const char *cmd_name, bool ok, const char *message,
                              char *out, size_t max_len)
 {
-    return snprintf(out, max_len,
+    return json_format(out, max_len,
         "{\"type\":\"response\",\"cmd\":\"%s\",\"status\":\"%s\",\"message\":\"%s\"}\n",
         cmd_name ? cmd_name : "unknown",
         ok ? "ok" : "error",
@@ -222,6 +236,7 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
                              const uint8_t *data, const rx_time_t *stamp,
                              char *out, size_t max_len)
 {
+    if (!out || !max_len) return 0;
     int pos = snprintf(out, max_len,
         "{\"type\":\"rx\",\"id\":%lu,\"ext\":%s,\"dlc\":%u,\"data\":[",
         (unsigned long)id, ext ? "true" : "false", dlc);
@@ -229,15 +244,15 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
     /* Guard against initial snprintf overflow */
     if (pos < 0 || (size_t)pos >= max_len) {
         out[max_len > 0 ? max_len - 1 : 0] = '\0';
-        return (int)(max_len - 1);
+        return 0;
     }
 
     for (uint8_t i = 0; !stamp->rtr && i < dlc; i++) {
         int remaining = (int)max_len - pos;
-        if (remaining <= 1) break;  /* no room */
+        if (remaining <= 1) return 0;  /* no room */
         int added = snprintf(out + pos, (size_t)remaining, "%s%u",
                              i > 0 ? "," : "", data ? data[i] : 0);
-        if (added < 0 || added >= remaining) break;
+        if (added < 0 || added >= remaining) return 0;
         pos += added;
     }
 
@@ -249,16 +264,16 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
             "],\"timestamp_ms\":%lu,\"timestamp_us\":%s%0*u,\"seq\":%lu,\"rtr\":%s}\n",
             (unsigned long)stamp->ms, coarse, stamp->ms ? 3 : 1, stamp->sub_us,
             (unsigned long)stamp->seq, stamp->rtr ? "true" : "false");
-        if (added > 0 && added < remaining) pos += added;
+        if (added > 0 && added < remaining) return pos + added;
     }
 
-    return pos;
+    return 0;
 }
 
 int protocol_build_status(const char *state, int tx_errors, int rx_errors,
                            bool bus_off, unsigned lec, char *out, size_t max_len)
 {
-    return snprintf(out, max_len,
+    return json_format(out, max_len,
         "{\"type\":\"status\",\"state\":\"%s\",\"tx_errors\":%d,"
         "\"rx_errors\":%d,\"bus_off\":%s,\"lec\":%u,"
         "\"rx_seq\":%lu,\"fifo_overruns\":%lu,\"usb_failures\":%lu,"
@@ -274,9 +289,9 @@ int protocol_build_status(const char *state, int tx_errors, int rx_errors,
 int protocol_build_info(const char *firmware, const char *version,
                          const char *hw, const char *clock, char *out, size_t max_len)
 {
-    return snprintf(out, max_len,
+    return json_format(out, max_len,
         "{\"type\":\"info\",\"firmware\":\"%s\",\"version\":\"%s\","
-        "\"hw\":\"%s\",\"hw_version\":\"" PCB_VERSION "\",\"clock\":\"%s\",\"periodic_v2\":true,\"listen_only\":true,\"rx_stats\":true}\n",
+        "\"hw\":\"%s\",\"hw_version\":\"" PCB_VERSION "\",\"clock\":\"%s\",\"periodic_v2\":true,\"listen_only\":true,\"rx_stats\":true,\"filter_rid\":true}\n",
         firmware ? firmware : "unknown",
         version ? version : "0.0.0",
         hw ? hw : "unknown", clock);

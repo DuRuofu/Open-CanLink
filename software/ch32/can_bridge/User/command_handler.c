@@ -8,6 +8,7 @@
  */
 
 #include "version.h"
+#include "irq_guard.h"
 #include "ws2812.h"
 #include "command_handler.h"
 #include "can_driver.h"
@@ -99,6 +100,7 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
     bool        ok     = true;
     const char *errmsg = "";
 
+    if (session_invalid()) return 0;
     check_lease();
     switch (cmd->cmd) {
 
@@ -134,16 +136,20 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
             entries[i] = (can_filter_entry_t){f->id, f->mask, f->ext};
         }
         can_driver_set_filter(entries, cmd->set_filter.count);
+        if (cmd->rid)
+            return json_format(out, max_len,
+                "{\"type\":\"response\",\"cmd\":\"set_filter\",\"rid\":%lu,\"status\":\"ok\",\"message\":\"\"}\n",
+                (unsigned long)cmd->rid);
         break;
     }
 
     case CMD_SEND:
         ok = can_driver_send(cmd->frame.id, cmd->frame.ext,
-                              cmd->frame.dlc, cmd->frame.data);
+                              cmd->frame.dlc, cmd->frame.data, false);
         if (!ok) {
             can_status_t st;
             can_driver_get_status(&st);
-            return snprintf(out, max_len,
+            return json_format(out, max_len,
                 "{\"type\":\"response\",\"cmd\":\"send\",\"status\":\"error\","
                 "\"message\":\"%s\",\"lec\":%u,\"tx_errors\":%u,\"rx_errors\":%u}\n",
                 can_driver_tx_error(), st.lec, st.tx_errors, st.rx_errors);
@@ -184,6 +190,15 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
             ok     = false;
             errmsg = "No free periodic slot (max 4)";
         } else {
+            uint32_t mask = irq_save();
+            periodic_watchdog();
+            if (revoked || session_invalid()) {
+                irq_restore(mask);
+                command_handler_init();
+                ok = false;
+                errmsg = "revoked";
+                break;
+            }
             periodic_fault = NULL;
             renewed_ms = g_sys_tick_ms;
             lease = cmd->rid;
@@ -193,7 +208,8 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
             s_periodic[slot].dlc          = cmd->frame.dlc;
             memcpy(s_periodic[slot].data, cmd->frame.data, 8);
             s_periodic[slot].period_ms    = cmd->frame.period_ms;
-            s_periodic[slot].last_send_ms = g_sys_tick_ms;
+            s_periodic[slot].last_send_ms = renewed_ms;
+            irq_restore(mask);
         }
         break;
     }
@@ -219,14 +235,19 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
         break;
     case CMD_GET_PERIODIC:
         break;
-    case CMD_HEARTBEAT:
-        if (lease && lease == cmd->rid) renewed_ms = g_sys_tick_ms;
+    case CMD_HEARTBEAT: {
+        uint32_t mask = irq_save();
+        periodic_watchdog();
+        if (!revoked && !session_invalid() && lease && lease == cmd->rid)
+            renewed_ms = g_sys_tick_ms;
         else {
             ok = false;
             errmsg = periodic_fault ? periodic_fault : "Periodic lease inactive";
         }
+        irq_restore(mask);
+        if (revoked) command_handler_init();
         break;
-
+    }
     case CMD_GET_STATUS: {
         can_status_t st;
         can_driver_get_status(&st);
@@ -243,7 +264,7 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 
     case CMD_GET_LED: {
         extern uint32_t led_grb;
-        return snprintf(out, max_len,
+        return json_format(out, max_len,
             "{\"type\":\"led\",\"grb\":%lu,\"pa7_grb\":%ld,\"dma_done\":%u,\"dma_error\":%u}\n",
             (unsigned long)led_grb, (long)ws2812_readback(), !!DMA_GetFlagStatus(DMA1_FLAG_TC3),
             !!DMA_GetFlagStatus(DMA1_FLAG_TE3));
@@ -278,8 +299,14 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
     default: break;
     }
 
-    if (cmd->cmd >= CMD_PERIODIC_START && cmd->cmd <= CMD_HEARTBEAT)
-        return snapshot(cmd_name, cmd->rid, ok, errmsg, out, max_len);
+    if (cmd->cmd >= CMD_PERIODIC_START && cmd->cmd <= CMD_HEARTBEAT) {
+        int n = snapshot(cmd_name, cmd->rid, ok, errmsg, out, max_len);
+        if (revoked && (cmd->cmd == CMD_PERIODIC_START || cmd->cmd == CMD_HEARTBEAT)) {
+            command_handler_init();
+            return snapshot(cmd_name, cmd->rid, false, "revoked", out, max_len);
+        }
+        return n;
+    }
     return protocol_build_response(cmd_name, ok, errmsg, out, max_len);
 }
 
@@ -299,7 +326,7 @@ void command_handler_periodic_tick(void)
 
         /* Handle timer wraparound */
         if (elapsed >= pf->period_ms) {
-            if (revoked || !can_driver_send(pf->id, pf->ext, pf->dlc, pf->data)) {
+            if (revoked || !can_driver_send(pf->id, pf->ext, pf->dlc, pf->data, true)) {
                 const char *reason = revoked ? "revoked" : can_driver_tx_error();
                 command_handler_init();
                 periodic_fault = reason;

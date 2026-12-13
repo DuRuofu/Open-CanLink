@@ -9,6 +9,7 @@
 
 #include "can_driver.h"
 #include "debug.h"
+#include "irq_guard.h"
 #include "command_handler.h"
 #include <string.h>
 
@@ -146,7 +147,7 @@ static bool tx_failed(const char *reason)
 
 /* ── Send ── */
 
-bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
+bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data, bool periodic)
 {
     if (g_can_state == CAN_STATE_LISTEN) return tx_failed("listen_only");
     if (g_can_state != CAN_STATE_RUNNING) return tx_failed("stopped");
@@ -170,14 +171,20 @@ bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
         memcpy(tx.Data, data, tx.DLC);
     }
 
+    uint32_t mask = irq_save();
+    if (session_invalid() || (periodic && periodic_revoked())) {
+        irq_restore(mask);
+        return tx_failed("revoked");
+    }
     uint8_t mbox = CAN_Transmit(CAN1, &tx);
+    irq_restore(mask);
 
     if (mbox == CAN_TxStatus_NoMailBox) return tx_failed("no_mailbox");
     extern volatile uint32_t g_sys_tick_ms;
     uint32_t started = g_sys_tick_ms;
     uint32_t timeout = 0xFFFFF;
     while (CAN_TransmitStatus(CAN1, mbox) != CAN_TxStatus_Ok && --timeout) {
-        if (periodic_revoked() || g_sys_tick_ms - started >= 10 ||
+        if (session_invalid() || (periodic && periodic_revoked()) || g_sys_tick_ms - started >= 10 ||
             CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) {
             timeout = 0;
             break;
@@ -186,7 +193,7 @@ bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
 
     if (!timeout) {
         CAN_CancelTransmit(CAN1, mbox);
-        if (periodic_revoked()) return tx_failed("revoked");
+        if (session_invalid() || (periodic && periodic_revoked())) return tx_failed("revoked");
         if (CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) return tx_failed("bus_off");
         return tx_failed("tx_timeout");
     }

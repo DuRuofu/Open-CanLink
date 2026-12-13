@@ -76,7 +76,7 @@ RESULT PowerOff()
 void Suspend(void)
 {
 #ifdef IAP_APP
-    periodic_revoke();
+    usb_session_end();
 #endif
 	uint32_t i =0;
 	uint16_t wCNTR; 

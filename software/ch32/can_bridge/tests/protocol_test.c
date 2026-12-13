@@ -76,5 +76,17 @@ int main(void)
     assert(protocol_get_line(line, sizeof line) && !protocol_parse(line, &c));
     while (ring_buffer_read(&ring, &byte)) protocol_feed_byte(byte);
     assert(protocol_get_line(line, sizeof line) && protocol_parse(line, &c) && c.cmd == CMD_GET_INFO);
+    assert(!protocol_build_response("send", true, "", line, 4));
+    assert(!protocol_build_status("running", 0, 0, false, 0, line, 8));
+    assert(!protocol_build_info("test", "1", "ch32", "HSE", line, 8));
+    assert(!protocol_build_rx_frame(1, false, 1, data, &ts, line, 55));
+    ring_buffer_init(&ring);
+    for (const char *p = "{\"cmd\":\"can_start\"}\n"; *p; ++p) ring_buffer_write_isr(&ring, *p);
+    ring_buffer_invalidate_isr(&ring);
+    for (const char *p = "{\"cmd\":\"get_info\"}\n"; *p; ++p) ring_buffer_write_isr(&ring, *p);
+    assert(ring_buffer_resync(&ring));
+    protocol_reset();
+    while (ring_buffer_read(&ring, &byte)) protocol_feed_byte(byte);
+    assert(protocol_get_line(line, sizeof line) && protocol_parse(line, &c) && c.cmd == CMD_GET_INFO);
     puts("PASS: 12 commands, stream framing, oversize recovery, invalid frames");
 }

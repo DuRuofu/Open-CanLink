@@ -9,6 +9,8 @@ uint32_t led_grb;
 const char *bridge_clock = "HSE";
 static unsigned sent[2];
 static can_status_t state;
+static bool invalid, inject;
+bool session_invalid(void) { return invalid; }
 
 int32_t ws2812_readback(void) { return 0; }
 bool can_driver_start(bool listen) { state.state = listen ? CAN_STATE_LISTEN : CAN_STATE_RUNNING; return true; }
@@ -16,8 +18,8 @@ void can_driver_stop(void) { state.state = CAN_STATE_STOPPED; }
 bool can_driver_set_bitrate(uint32_t bitrate) { return true; }
 const char *can_driver_tx_error(void) { return "listen_only"; }
 void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count) {}
-void can_driver_get_status(can_status_t *out) { *out = state; }
-bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
+void can_driver_get_status(can_status_t *out) { *out = state; if (inject) periodic_revoke(); }
+bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data, bool periodic)
 {
     if (state.state != CAN_STATE_RUNNING) return false;
     ++sent[ext];
@@ -92,5 +94,18 @@ int main(void)
     state.state = CAN_STATE_BUS_OFF;
     tick(1);
     expect("{\"cmd\":\"get_periodic\"}", EMPTY);
+    state.state = CAN_STATE_RUNNING;
+    inject = true;
+    expect(START(1,false), "revoked");
+    inject = false;
+    expect("{\"cmd\":\"get_periodic\"}", EMPTY);
+    expect("{\"cmd\":\"set_filter\",\"filter\":[],\"rid\":72}", "\"rid\":72");
+    expect(START(1,false), OK);
+    g_sys_tick_ms += 200;
+    expect("{\"cmd\":\"heartbeat\",\"rid\":5}", "inactive");
+    invalid = true;
+    char out[320];
+    assert(protocol_parse(START(1,false), &c));
+    assert(!command_handler_process(&c, out, sizeof out));
     puts("PASS: periodic identity, capacity, stop, heartbeat, wrap, revoke, bus-off");
 }

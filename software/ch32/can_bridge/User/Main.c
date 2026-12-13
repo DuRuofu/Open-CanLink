@@ -31,12 +31,19 @@
 #include "command_handler.h"
 #include "ws2812.h"
 #include "ring_buffer.h"
+#include "usb_tx.h"
 
 /* ── USB CDC globals ── */
 
 ring_buffer_t g_usb_rx_ring;               /* USB EP2 → main loop */
 extern volatile uint8_t USBD_Endp3_Busy;   /* from usb_endp.c */
-extern int usb_cdc_send(const uint8_t *data, uint16_t len);
+static volatile bool reset_tx;
+bool session_invalid(void) { return g_usb_rx_ring.invalid; }
+void usb_session_end(void)
+{
+    ring_buffer_invalidate_isr(&g_usb_rx_ring);
+    reset_tx = true;
+}
 
 /* ── System tick (incremented by TIM2 ISR every 1ms) ── */
 
@@ -82,7 +89,6 @@ static void update_led(uint32_t now)
 
 /* ── Forward declarations ── */
 
-static void send_json_line(const char *line);
 void tim2_init(void);
 
 /* ════════════════════════════════════════════════════════════════════ */
@@ -132,13 +138,22 @@ int main(void)
      * ════════════════════════════════════════════════════════════════ */
 
     uint32_t last_periodic = 0;
-    uint32_t last_status   = 0;
+
     uint32_t last_led = 0;
     test_start = g_sys_tick_ms;
     testing = true;
 
     while (1)
     {
+        if (ring_buffer_resync(&g_usb_rx_ring)) {
+            protocol_reset();
+            command_handler_init();
+        }
+        if (reset_tx) {
+            reset_tx = false;
+            usb_tx_reset();
+        }
+        usb_tx_poll();
         /*
          * A. CAN → USB
          *    Drain the CAN1 RX1 software queue. On frame received, build JSON and
@@ -151,14 +166,14 @@ int main(void)
             uint8_t  can_data[8];
             rx_time_t can_ts;
 
-            if (can_driver_poll_receive(&can_id, &can_ext, &can_dlc,
+            if (usb_tx_ready() && can_driver_poll_receive(&can_id, &can_ext, &can_dlc,
                                          can_data, &can_ts)) {
                 char json_line[256];
                 int len = protocol_build_rx_frame(can_id, can_ext, can_dlc,
                                                    can_data, &can_ts,
                                                    json_line, sizeof(json_line));
                 if (len > 0) {
-                    send_json_line(json_line);
+                    usb_tx_submit(json_line, false);
                 }
 
             }
@@ -172,7 +187,7 @@ int main(void)
          */
         {
             uint8_t byte;
-            while (ring_buffer_read(&g_usb_rx_ring, &byte)) {
+            while (!session_invalid() && ring_buffer_read(&g_usb_rx_ring, &byte)) {
                 protocol_feed_byte((char)byte);
                 if (byte == '\n' || byte == '\r') break;
             }
@@ -181,6 +196,7 @@ int main(void)
             while (protocol_get_line(line, sizeof(line)) > 0) {
                 parsed_cmd_t cmd;
                 if (protocol_parse(line, &cmd)) {
+                    if (session_invalid()) break;
                     if (cmd.cmd == CMD_GET_INFO) {
                         uint32_t session = cdc_session;
                         if (session != identified_session) {
@@ -197,10 +213,15 @@ int main(void)
                     static char response[320];
                     int rlen = command_handler_process(&cmd, response,
                                                         sizeof(response));
-                    if (rlen > 0) {
-                        send_json_line(response);
+                    if (rlen > 0 && !session_invalid() && usb_tx_submit(response, true)) {
 #ifdef IAP_APP
                         if (cmd.cmd == CMD_ENTER_IAP) {
+                            /* CAN is stopped. Drain the acknowledgement before resetting. */
+                            uint32_t start = g_sys_tick_ms;
+                            while ((!usb_tx_ready() || USBD_Endp3_Busy) &&
+                                   !session_invalid() && g_sys_tick_ms - start < 150)
+                                usb_tx_poll();
+                            if (session_invalid() || !usb_tx_ready() || USBD_Endp3_Busy) break;
                             Delay_Ms(80);
                             IAP_REQUEST[0] = IAP_KEY;
                             IAP_REQUEST[1] = ~IAP_KEY;
@@ -215,7 +236,7 @@ int main(void)
                     int rlen = protocol_build_response(frame_error ? "send" : NULL, false,
                                 frame_error ? "invalid_frame" : "Invalid command or parameters",
                                 err_resp, sizeof(err_resp));
-                    if (rlen > 0) send_json_line(err_resp);
+                    if (rlen > 0) usb_tx_submit(err_resp, true);
                 }
             }
         }
@@ -232,23 +253,6 @@ int main(void)
             last_led = g_sys_tick_ms;
             update_led(last_led);
         }
-        if (g_sys_tick_ms - last_status >= 2000) {
-            can_status_t st;
-            can_driver_get_status(&st);
-            printf("STATUS: state=%d tx_err=%u rx_err=%u\r\n",
-                   st.state, st.tx_errors, st.rx_errors);
-            last_status = g_sys_tick_ms;
-        }
+        usb_tx_poll();
     }
-}
-
-/* ── JSON line sender ── */
-
-static void send_json_line(const char *line)
-{
-    size_t len = strlen(line);
-    if (len == 0) return;
-
-    if (usb_cdc_send((const uint8_t *)line, (uint16_t)len) != 0)
-        ++bridge_stats.usb_failures;
 }

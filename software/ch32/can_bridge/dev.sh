@@ -17,6 +17,8 @@ case "${1:-build}" in
         ./obj/protocol_test
         cc -DIAP_APP -Wall -Werror -Itests/mock -IUser User/protocol.c User/command_handler.c tests/periodic_test.c -o obj/periodic_test
         ./obj/periodic_test
+        cc -Wall -Werror -IUser User/usb_tx.c tests/usb_tx_test.c -o obj/usb_tx_test
+        ./obj/usb_tx_test
         exit ;;
     probe) ocd "flash banks"; exit ;;
     build|flash) ;;

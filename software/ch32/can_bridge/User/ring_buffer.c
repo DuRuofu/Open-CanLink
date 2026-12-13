@@ -3,6 +3,7 @@
  */
 
 #include "ring_buffer.h"
+#include "irq_guard.h"
 #ifdef IAP_APP
 #include "protocol.h"
 #include "command_handler.h"
@@ -11,8 +12,30 @@
 void ring_buffer_init(ring_buffer_t *rb)
 {
     rb->discarding = false;
+    rb->invalid = false;
     rb->head = 0;
     rb->tail = 0;
+}
+
+/* Save the boundary instead of writing the consumer's tail from an ISR. */
+void ring_buffer_invalidate_isr(ring_buffer_t *rb)
+{
+    rb->boundary = rb->head;
+    rb->invalid = true;
+    rb->discarding = false;
+#ifdef IAP_APP
+    periodic_revoke();
+#endif
+}
+
+bool ring_buffer_resync(ring_buffer_t *rb)
+{
+    if (!rb->invalid) return false;
+    uint32_t mask = irq_save();
+    rb->tail = rb->boundary;
+    rb->invalid = false;
+    irq_restore(mask);
+    return true;
 }
 
 void ring_buffer_write_isr(ring_buffer_t *rb, uint8_t byte)
@@ -33,7 +56,8 @@ void ring_buffer_write_isr(ring_buffer_t *rb, uint8_t byte)
         byte = 0;
 #ifdef IAP_APP
         ++bridge_stats.command_overflows;
-        periodic_revoke();
+        ring_buffer_invalidate_isr(rb);
+        rb->discarding = true;
 #endif
     }
 

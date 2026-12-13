@@ -134,7 +134,7 @@ void USBD_init(void)
 void USBD_Reset(void)
 {
 #ifdef IAP_APP
-    periodic_revoke();
+    usb_session_end();
     dtr = 0;
     ++cdc_session;
 #endif
@@ -265,6 +265,7 @@ RESULT USBD_NoData_Setup(uint8_t RequestNo)
             if (Request_No == CDC_SET_LINE_CTLSTE) {
                 uint8_t next = pInformation->USBwValue0 & 1;
                 if (next && !dtr) ++cdc_session;
+                if (!next && dtr) usb_session_end();
                 dtr = next;
             }
 #endif

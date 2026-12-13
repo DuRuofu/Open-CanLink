@@ -50,7 +50,7 @@ bool can_driver_start(bool listen);
 void can_driver_stop(void);
 
 /* Send one CAN frame. Returns false if CAN not running or TX failed. */
-bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data);
+bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data, bool periodic);
 
 /* Set bitrate. CAN must be stopped first. */
 bool can_driver_set_bitrate(uint32_t bitrate);
