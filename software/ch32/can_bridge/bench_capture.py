@@ -1,0 +1,114 @@
+"""Qt + SQLite two-board capture smoke test. Isolated CH32 v0.6+ pair only.
+Run with PYTHONPATH=../../pc and the desktop Python interpreter.
+"""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication, QMessageBox
+from bench import cmd
+from core.ch32_iap import connect, find_port
+from core.log_manager import LogManager
+from core.recording import export_csv
+from core.serial_manager import SerialManager
+from ui.main_window import MainWindow
+
+
+def run(peer, target, folder, rate):
+    app = QApplication.instance() or QApplication([])
+    app.setStyle("Fusion")
+    manager = SerialManager()
+    log = LogManager()
+    window = MainWindow(manager, log)
+    window.show()
+    tab = window.can_tab
+    warnings = []
+    QMessageBox.warning = lambda *args: warnings.append(args[2])
+
+    def wait(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(.001)
+
+    path = folder / "capture.sqlite"
+    try:
+        cmd(peer, "can_stop")
+        cmd(peer, "set_bitrate", bitrate=rate)
+        cmd(peer, "can_start")
+        manager.connect(target, 115200, log)
+        wait(.5)
+        assert window.serial_panel.info.rx_stats
+        tab.combo_bitrate.setCurrentText("500K" if rate == 500000 else "1M")
+        tab.combo_mode.setCurrentIndex(0)
+        tab.btn_set_bitrate.click()
+        wait(.25)
+        assert tab.can_transmit
+        window.recording.start(path, "isolated pair, nominal 1 ms")
+        wait(.15)
+        cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
+        started = time.monotonic()
+        for i in range(80):
+            cmd(peer, "heartbeat", rid=85)
+            if i == 20:
+                tab.btn_pause.click()
+                tab.btn_clear_mon.click()
+                window.tab_widget.bar.setCurrentIndex(1)
+            if i == 45:
+                assert tab.table.rowCount() == 0
+                window.tab_widget.bar.setCurrentIndex(0)
+                tab.btn_pause.click()
+            wait(.05)
+        cmd(peer, "periodic_stop_all", rid=86)
+        elapsed = time.monotonic() - started
+        manager.send('{"cmd":"get_status"}\n')
+        wait(.3)
+        tab.btn_record.click()
+        deadline = time.monotonic() + 5
+        while window.recording.capture and time.monotonic() < deadline:
+            wait(.05)
+        assert window.recording.capture is None
+        with sqlite3.connect(path) as db:
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            summary = json.loads(db.execute("SELECT value FROM metadata WHERE key='end'").fetchone()[0])
+            rows = db.execute("SELECT device_us,seq,can_id,data_hex FROM events WHERE kind='rx' ORDER BY rowid").fetchall()
+            stats = [json.loads(row[0]) for row in db.execute("SELECT raw FROM events WHERE kind='status'")]
+            print(rate, summary, "display", tab.table.rowCount(), "fps", round(len(rows)/elapsed, 1),
+                  "stats", stats[0], stats[-1], flush=True)
+            assert len(rows) == summary["frames"] > 2000
+            assert len(rows) == stats[-1]["rx_seq"] - stats[0]["rx_seq"]
+            assert not any(summary[k] for k in ("gaps", "duplicates", "malformed", "dropped", "resets"))
+            assert all(a[0] <= b[0] for a, b in zip(rows, rows[1:]))
+            assert any(r[0] % 1000 for r in rows)
+            assert all(r[2:] == (0x321, "00 01 02 03 04 05 06 07") for r in rows)
+        out = path.with_suffix(".csv")
+        export_csv(path, out)
+        with out.open(encoding="utf-8-sig") as f:
+            assert sum(1 for _ in csv.reader(f)) == len(rows) + 1
+        assert not warnings, warnings
+    finally:
+        window.close()
+        cmd(peer, "can_stop")
+        cmd(peer, "set_bitrate", bitrate=500000)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sender")
+    parser.add_argument("receiver")
+    args = parser.parse_args()
+    assert args.sender != args.receiver
+    for name in (args.receiver, args.sender):
+        port, mode, info = connect(find_port(name))
+        port.close()
+        assert mode == "app" and info.get("rx_stats")
+    for rate in (500000, 1000000):
+        port, _, _ = connect(find_port(args.sender))
+        with port, tempfile.TemporaryDirectory() as tmp:
+            run(port, args.receiver, Path(tmp), rate)

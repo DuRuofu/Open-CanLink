@@ -3,14 +3,32 @@
  *
  * Uses WCH HAL: CAN_Init / CAN_Transmit / CAN_Receive / CAN_MessagePending
  * Register names: CH32V20x uses STATR/ERRSR/BTIMR (not STM32 MSR/ESR/BTR).
- * Baudrate computed for APB1=72MHz: tq = (prescaler) / 72MHz
+ * Baudrate computed for APB1=48MHz: tq = (prescaler) / 48MHz
  * Bit time = (1 + BS1 + BS2) * tq
  */
 
 #include "can_driver.h"
+#include "debug.h"
+#include "command_handler.h"
 #include <string.h>
 
 /* ── Internal state ── */
+
+/* Single producer (RX1 ISR), single consumer (main loop). The USB
+ * interrupt shares RX0, so all acceptance filters route to FIFO1. */
+#define RX_SIZE 128u
+typedef struct {
+    rx_time_t stamp;
+    uint32_t id;
+    uint8_t data[8], dlc;
+    bool ext;
+} rx_entry_t;
+static rx_entry_t rx_queue[RX_SIZE];
+static volatile uint32_t rx_head, rx_tail;
+static uint32_t configured_rate;
+static can_filter_entry_t saved_filters[MAX_FILTER_ENTRIES];
+static uint8_t saved_count;
+static void apply_filters(const can_filter_entry_t *filters, uint8_t count);
 
 static can_state_t g_can_state = CAN_STATE_STOPPED;
 static uint16_t    g_can_stb_pin;    /* GPIO_Pin_X bitmask */
@@ -21,18 +39,17 @@ static GPIO_TypeDef *g_can_stb_port; /* GPIOB or GPIOA etc. */
 void can_driver_init(uint16_t tx_pin, uint16_t rx_pin, uint16_t stb_pin,
                      uint32_t bitrate)
 {
-    (void)bitrate; /* default 500k set via CAN_InitStruct */
+    if (!bitrate) bitrate = 500000;
 
     GPIO_InitTypeDef  gpio = {0};
-    CAN_InitTypeDef   can  = {0};
-    CAN_FilterInitTypeDef filt = {0};
+    configured_rate = bitrate;
 
     g_can_stb_pin  = stb_pin;
-    g_can_stb_port = GPIOB;
+    g_can_stb_port = GPIOA;
 
     /* 1. Clocks */
-    /* GPIOB (TX/RX/STB) and AFIO (CAN remap) on APB2 */
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO | RCC_APB2Periph_GPIOB, ENABLE);
+    /* GPIOB (TX/RX), GPIOA (S) and AFIO (CAN remap) on APB2 */
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO | RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB, ENABLE);
     /* CAN1 on APB1 */
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_CAN1, ENABLE);
 
@@ -50,76 +67,92 @@ void can_driver_init(uint16_t tx_pin, uint16_t rx_pin, uint16_t stb_pin,
     gpio.GPIO_Mode = GPIO_Mode_IPU;
     GPIO_Init(GPIOB, &gpio);
 
-    /* STB pin (controls TJA1051 S pin: LOW=normal, HIGH=standby) */
+    /* STB pin (controls TJA1051 S pin: LOW=normal, HIGH=silent) */
     gpio.GPIO_Pin   = stb_pin;
     gpio.GPIO_Mode  = GPIO_Mode_Out_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(GPIOB, &gpio);
-    GPIO_ResetBits(GPIOB, stb_pin);   /* LOW = normal mode */
+    GPIO_SetBits(g_can_stb_port, stb_pin);
+    GPIO_Init(g_can_stb_port, &gpio);
 
-    /* 2. CAN Controller Init (starts in init mode → stopped) */
     CAN_DeInit(CAN1);
-
-    can.CAN_TTCM = DISABLE;   /* time-triggered: off */
-    can.CAN_ABOM = ENABLE;    /* auto bus-off management */
-    can.CAN_AWUM = DISABLE;   /* auto wake-up: off */
-    can.CAN_NART = DISABLE;   /* no auto retransmit → retry on error */
-    can.CAN_RFLM = DISABLE;   /* RX FIFO locked mode: off (overwrite oldest) */
-    can.CAN_TXFP = DISABLE;   /* TX FIFO priority: by ID */
-    can.CAN_Mode = CAN_Mode_Normal;
-    can.CAN_SJW  = CAN_SJW_1tq;
-    can.CAN_BS1  = CAN_BS1_12tq;  /* default 500k */
-    can.CAN_BS2  = CAN_BS2_3tq;
-    can.CAN_Prescaler = 9;         /* 72MHz/(9×16) = 500k */
-    CAN_Init(CAN1, &can);
-
-    /* 3. Filter: pass all (accept every frame) */
-    filt.CAN_FilterNumber         = 0;
-    filt.CAN_FilterMode           = CAN_FilterMode_IdMask;
-    filt.CAN_FilterScale          = CAN_FilterScale_32bit;
-    filt.CAN_FilterIdHigh         = 0;
-    filt.CAN_FilterIdLow          = 0;
-    filt.CAN_FilterMaskIdHigh     = 0;
-    filt.CAN_FilterMaskIdLow      = 0;
-    filt.CAN_FilterFIFOAssignment = CAN_Filter_FIFO0;
-    filt.CAN_FilterActivation     = ENABLE;
-    CAN_FilterInit(&filt);
-
-    g_can_state = CAN_STATE_STOPPED;
+    can_driver_stop();
+    NVIC_InitTypeDef irq = {0};
+    irq.NVIC_IRQChannel = CAN1_RX1_IRQn;
+    irq.NVIC_IRQChannelPreemptionPriority = 1;
+    irq.NVIC_IRQChannelSubPriority = 2;
+    irq.NVIC_IRQChannelCmd = ENABLE;
+    NVIC_Init(&irq);
 }
 
-/* ── Start / Stop ── */
-
-void can_driver_start(void)
+/* Reinitialize the peripheral on each new session, including after ACK errors.
+ * Keep S high until timing, filters and the requested mode are verified. */
+bool can_driver_start(bool listen)
 {
-    /* Request leave init mode */
-    CAN1->CTLR &= ~CAN_CTLR_INRQ;
-    /* Wait for hardware to leave init mode */
-    uint32_t timeout = 1000000;
-    while ((CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
+    can_state_t desired = listen ? CAN_STATE_LISTEN : CAN_STATE_RUNNING;
+    if (g_can_state != CAN_STATE_STOPPED) return g_can_state == desired;
 
-    /* Take TJA1051 out of standby */
-    GPIO_ResetBits(GPIOB, g_can_stb_pin);
-    g_can_state = CAN_STATE_RUNNING;
+    GPIO_SetBits(g_can_stb_port, g_can_stb_pin);
+    CAN_DeInit(CAN1);
+    CAN_InitTypeDef can = {0};
+    can.CAN_ABOM = ENABLE;
+    can.CAN_Mode = listen ? CAN_Mode_Silent : CAN_Mode_Normal;
+    can.CAN_SJW = CAN_SJW_1tq;
+    can.CAN_BS1 = CAN_BS1_12tq;
+    can.CAN_BS2 = CAN_BS2_3tq;
+    can.CAN_Prescaler = 48000000u / (16 * configured_rate);
+    if (CAN_Init(CAN1, &can) != CAN_InitStatus_Success ||
+        (CAN1->BTIMR & (CAN_BTIMR_SILM | CAN_BTIMR_LBKM)) != ((uint32_t)can.CAN_Mode << 30) ||
+        (CAN1->BTIMR & CAN_BTIMR_BRP) != can.CAN_Prescaler - 1u) {
+        can_driver_stop();
+        return false;
+    }
+    apply_filters(saved_filters, saved_count);
+    if (!listen) GPIO_ResetBits(g_can_stb_port, g_can_stb_pin);
+    Delay_Us(5);
+    if (!!GPIO_ReadInputDataBit(g_can_stb_port, g_can_stb_pin) != listen) {
+        can_driver_stop();
+        return false;
+    }
+    g_can_state = desired;
+    CAN_ITConfig(CAN1, CAN_IT_FMP1, ENABLE);
+    return true;
 }
 
 void can_driver_stop(void)
 {
+    GPIO_SetBits(g_can_stb_port, g_can_stb_pin);
+    CAN_ITConfig(CAN1, CAN_IT_FMP1, DISABLE);
+    bridge_stats.rx_drops += rx_head - rx_tail;
+    rx_tail = rx_head;
+    for (uint8_t i = 0; i < 3; ++i) CAN_CancelTransmit(CAN1, i);
     /* Request enter init mode */
     CAN1->CTLR |= CAN_CTLR_INRQ;
     uint32_t timeout = 1000000;
     while (!(CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
 
-    /* Put TJA1051 in standby */
-    GPIO_SetBits(GPIOB, g_can_stb_pin);
+
     g_can_state = CAN_STATE_STOPPED;
+}
+
+static uint32_t transfers;
+static const char *tx_error = "";
+const char *can_driver_tx_error(void) { return tx_error; }
+
+static bool tx_failed(const char *reason)
+{
+    tx_error = reason;
+    return false;
 }
 
 /* ── Send ── */
 
 bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
 {
-    if (g_can_state == CAN_STATE_BUS_OFF) return false;
+    if (g_can_state == CAN_STATE_LISTEN) return tx_failed("listen_only");
+    if (g_can_state != CAN_STATE_RUNNING) return tx_failed("stopped");
+    if (dlc > 8 || (dlc && !data) || id > (ext ? 0x1fffffffu : 0x7ffu))
+        return tx_failed("invalid_frame");
+    if (CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) return tx_failed("bus_off");
 
     CanTxMsg tx;
     memset(&tx, 0, sizeof(tx));
@@ -139,104 +172,112 @@ bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
 
     uint8_t mbox = CAN_Transmit(CAN1, &tx);
 
-    /* Wait for completion with timeout */
+    if (mbox == CAN_TxStatus_NoMailBox) return tx_failed("no_mailbox");
+    extern volatile uint32_t g_sys_tick_ms;
+    uint32_t started = g_sys_tick_ms;
     uint32_t timeout = 0xFFFFF;
-    while ((CAN_TransmitStatus(CAN1, mbox) != CAN_TxStatus_Ok) && --timeout) { }
+    while (CAN_TransmitStatus(CAN1, mbox) != CAN_TxStatus_Ok && --timeout) {
+        if (periodic_revoked() || g_sys_tick_ms - started >= 10 ||
+            CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) {
+            timeout = 0;
+            break;
+        }
+    }
 
-    return (timeout > 0);
+    if (!timeout) {
+        CAN_CancelTransmit(CAN1, mbox);
+        if (periodic_revoked()) return tx_failed("revoked");
+        if (CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) return tx_failed("bus_off");
+        return tx_failed("tx_timeout");
+    }
+    tx_error = "";
+    ++transfers;
+    return true;
 }
 
-/* ── Poll Receive ── */
+void CAN1_RX1_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+
+void CAN1_RX1_IRQHandler(void)
+{
+    extern void bridge_time(uint32_t *, uint16_t *);
+    /* Limit work per interrupt. A nonempty FIFO keeps FMP1 asserted. */
+    for (unsigned n = 0; n < 3 && CAN_MessagePending(CAN1, CAN_FIFO1); ++n) {
+        rx_time_t stamp;
+        bridge_time(&stamp.ms, &stamp.sub_us);
+        if (CAN1->RFIFO1 & CAN_RFIFO1_FOVR1) {
+            CAN1->RFIFO1 = CAN_RFIFO1_FOVR1;
+            ++bridge_stats.fifo_overruns;
+        }
+        CanRxMsg frame;
+        CAN_Receive(CAN1, CAN_FIFO1, &frame);
+        if (frame.DLC > 8) {
+            ++bridge_stats.invalid_dlc;
+            continue;
+        }
+        stamp.seq = ++bridge_stats.seq;
+        stamp.rtr = frame.RTR != 0;
+        uint32_t head = rx_head;
+        uint32_t used = head - rx_tail;
+        if (used >= RX_SIZE) {
+            ++bridge_stats.rx_drops;
+            continue;
+        }
+        rx_entry_t *e = &rx_queue[head % RX_SIZE];
+        e->stamp = stamp;
+        e->ext = frame.IDE == CAN_Id_Extended;
+        e->id = e->ext ? frame.ExtId : frame.StdId;
+        e->dlc = frame.DLC;
+        memcpy(e->data, frame.Data, 8);
+        if (used + 1 > bridge_stats.rx_peak) bridge_stats.rx_peak = used + 1;
+        __asm volatile ("" ::: "memory");
+        rx_head = head + 1;
+    }
+}
 
 bool can_driver_poll_receive(uint32_t *id, bool *ext, uint8_t *dlc,
-                              uint8_t *data, uint32_t *timestamp_us)
+                              uint8_t *data, rx_time_t *stamp)
 {
-    if (CAN_MessagePending(CAN1, CAN_FIFO0) == 0) {
-        return false;
-    }
-
-    CanRxMsg rx;
-    CAN_Receive(CAN1, CAN_FIFO0, &rx);
-
-    if (rx.IDE == CAN_Id_Extended) {
-        *id  = rx.ExtId;
-        *ext = true;
-    } else {
-        *id  = rx.StdId;
-        *ext = false;
-    }
-    *dlc = rx.DLC;
-    if (rx.DLC > 0) {
-        memcpy(data, rx.Data, rx.DLC);
-    }
-
-    /* TODO: wire a hardware timer for accurate timestamps */
-    *timestamp_us = 0;
-
+    uint32_t tail = rx_tail;
+    if (tail == rx_head) return false;
+    __asm volatile ("" ::: "memory");
+    const rx_entry_t *e = &rx_queue[tail % RX_SIZE];
+    *id = e->id;
+    *ext = e->ext;
+    *dlc = e->dlc;
+    *stamp = e->stamp;
+    memcpy(data, e->data, 8);
+    __asm volatile ("" ::: "memory");
+    rx_tail = tail + 1;
+    ++transfers;
     return true;
 }
 
 /* ── Bitrate ── */
 
-void can_driver_set_bitrate(uint32_t bitrate)
+bool can_driver_set_bitrate(uint32_t bitrate)
 {
-    uint16_t prescaler;
-    uint8_t  bs1, bs2;
-
-    /* APB1 = 72MHz. Bit time = (1 + BS1_tq + BS2_tq) × prescaler / 72MHz
-     * Target sample point ≈ 80% (BS1 / (1 + BS1 + BS2) ≈ 0.8) */
-    switch (bitrate) {
-    case 125000:
-        prescaler = 36;       /* tq = 36/72M = 500ns, 16tq = 8μs → 125k */
-        bs1 = CAN_BS1_12tq;
-        bs2 = CAN_BS2_3tq;
-        break;
-    case 250000:
-        prescaler = 18;
-        bs1 = CAN_BS1_12tq;
-        bs2 = CAN_BS2_3tq;
-        break;
-    case 500000:
-        prescaler = 9;
-        bs1 = CAN_BS1_12tq;
-        bs2 = CAN_BS2_3tq;
-        break;
-    case 1000000:
-        prescaler = 9;
-        bs1 = CAN_BS1_5tq;
-        bs2 = CAN_BS2_2tq;
-        break;
-    default:
-        return;
-    }
-
-    /* Enter init mode */
-    CAN1->CTLR |= CAN_CTLR_INRQ;
-    uint32_t timeout = 1000000;
-    while (!(CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
-
-    /* Write BTIMR (Bit Timing Register) directly */
-    CAN1->BTIMR = ((uint32_t)CAN_Mode_Normal << 30) |
-                  ((uint32_t)CAN_SJW_1tq << 24) |
-                  ((uint32_t)(bs2 & 0x07) << 20) |
-                  ((uint32_t)(bs1 & 0x0F) << 16) |
-                  ((uint32_t)(prescaler & 0x3FF));
-
-    /* Leave init mode */
-    CAN1->CTLR &= ~CAN_CTLR_INRQ;
-    timeout = 1000000;
-    while ((CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
+    if (g_can_state != CAN_STATE_STOPPED) return false;
+    if (bitrate != 125000 && bitrate != 250000 &&
+        bitrate != 500000 && bitrate != 1000000) return false;
+    configured_rate = bitrate;
+    return true;
 }
 
-/* ── Filter ── */
-
+/* Filter banks use FINIT and can be changed without rewriting bus mode. */
 void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count)
 {
-    /* Enter init mode for filter reconfiguration */
-    CAN1->CTLR |= CAN_CTLR_INRQ;
-    uint32_t timeout = 1000000;
-    while (!(CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
+    if (count > MAX_FILTER_ENTRIES || (count && !filters)) return;
+    saved_count = count;
+    if (count) memcpy(saved_filters, filters, count * sizeof(*filters));
+    if (g_can_state != CAN_STATE_STOPPED) apply_filters(saved_filters, count);
+}
 
+static void apply_filters(const can_filter_entry_t *filters, uint8_t count)
+{
+    /* Remove stale banks when replacing a list with fewer filters. */
+    CAN1->FCTLR |= CAN_FCTLR_FINIT;
+    CAN1->FWR = 0;
+    CAN1->FCTLR &= ~CAN_FCTLR_FINIT;
     if (count == 0 || filters == NULL) {
         /* Set pass-all */
         CAN_FilterInitTypeDef f = {0};
@@ -247,7 +288,7 @@ void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count)
         f.CAN_FilterIdLow          = 0;
         f.CAN_FilterMaskIdHigh     = 0;
         f.CAN_FilterMaskIdLow      = 0;
-        f.CAN_FilterFIFOAssignment = CAN_Filter_FIFO0;
+        f.CAN_FilterFIFOAssignment = CAN_Filter_FIFO1;
         f.CAN_FilterActivation     = ENABLE;
         CAN_FilterInit(&f);
     } else {
@@ -258,7 +299,7 @@ void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count)
             f.CAN_FilterNumber = i;
             f.CAN_FilterMode   = CAN_FilterMode_IdMask;
             f.CAN_FilterScale  = CAN_FilterScale_32bit;
-            f.CAN_FilterFIFOAssignment = CAN_Filter_FIFO0;
+            f.CAN_FilterFIFOAssignment = CAN_Filter_FIFO1;
             f.CAN_FilterActivation     = ENABLE;
 
             if (filters[i].ext) {
@@ -272,17 +313,12 @@ void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count)
                 f.CAN_FilterIdHigh = (uint16_t)((filters[i].id & 0x7FF) << 5);
                 f.CAN_FilterIdLow  = 0;
                 f.CAN_FilterMaskIdHigh = (uint16_t)((filters[i].mask & 0x7FF) << 5);
-                f.CAN_FilterMaskIdLow  = 0;
+                f.CAN_FilterMaskIdLow  = 4; /* match IDE too */
             }
 
             CAN_FilterInit(&f);
         }
     }
-
-    /* Leave init mode */
-    CAN1->CTLR &= ~CAN_CTLR_INRQ;
-    timeout = 1000000;
-    while ((CAN1->STATR & CAN_STATR_INAK) && --timeout) { }
 }
 
 /* ── Status ── */
@@ -290,13 +326,15 @@ void can_driver_set_filter(const can_filter_entry_t *filters, uint8_t count)
 void can_driver_get_status(can_status_t *status)
 {
     /* Use WCH API functions for error counters */
+    status->transfers = transfers;
+    status->lec = CAN_GetLastErrorCode(CAN1) >> 4;
     status->tx_errors = CAN_GetLSBTransmitErrorCounter(CAN1);
     status->rx_errors = CAN_GetReceiveErrorCounter(CAN1);
 
-    if (CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) {
+    if (g_can_state != CAN_STATE_STOPPED && CAN_GetFlagStatus(CAN1, CAN_FLAG_BOF) == SET) {
         status->state   = CAN_STATE_BUS_OFF;
         status->bus_off = true;
-        g_can_state     = CAN_STATE_BUS_OFF;
+
     } else {
         status->state   = g_can_state;
         status->bus_off = false;

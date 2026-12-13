@@ -20,6 +20,9 @@ class CanFrame:
     dlc: int
     data: list[int]
     timestamp_ms: int = 0
+    timestamp_us: int | None = None
+    seq: int | None = None
+    rtr: bool = False
 
 
 @dataclass
@@ -29,6 +32,7 @@ class CanStatus:
     tx_errors: int = 0
     rx_errors: int = 0
     bus_off: bool = False
+    lec: int | None = None
 
 
 @dataclass
@@ -37,6 +41,11 @@ class CommandResponse:
     cmd: str = ""
     status: str = ""  # "ok" or "error"
     message: str = ""
+    rid: int = 0
+    tasks: list | None = None
+    lec: int | None = None
+    tx_errors: int = 0
+    rx_errors: int = 0
 
 
 @dataclass
@@ -45,6 +54,11 @@ class DeviceInfo:
     firmware: str = ""
     version: str = ""
     hw: str = ""
+    hw_version: str = ""
+    clock: str = ""
+    periodic_v2: bool = False
+    listen_only: bool = False
+    rx_stats: bool = False
 
 
 # ---- Line Buffer ----
@@ -99,14 +113,22 @@ def parse_message(line: str):
     except (json.JSONDecodeError, TypeError):
         return None
 
+    if not isinstance(obj, dict):
+        return None
     msg_type = obj.get("type")
 
     if msg_type == "rx":
+        data = obj.get("data")
+        if (not isinstance(data, list) or len(data) > 8
+                or any(type(v) is not int or not 0 <= v <= 255 for v in data)
+                or any(type(obj.get(k, 0)) is not int for k in ("id", "dlc", "timestamp_us", "timestamp_ms", "seq"))):
+            return None
         return CanFrame(
             id=obj.get("id", 0),
             ext=obj.get("ext", False),
             dlc=obj.get("dlc", 0),
             data=obj.get("data", []),
+            timestamp_us=obj.get("timestamp_us"), seq=obj.get("seq"), rtr=obj.get("rtr", False),
             timestamp_ms=obj.get("timestamp_ms", 0),
         )
     elif msg_type == "status":
@@ -114,12 +136,15 @@ def parse_message(line: str):
             state=obj.get("state", "unknown"),
             tx_errors=obj.get("tx_errors", 0),
             rx_errors=obj.get("rx_errors", 0),
+            lec=obj.get("lec"),
             bus_off=obj.get("bus_off", False),
         )
     elif msg_type == "response":
         return CommandResponse(
             cmd=obj.get("cmd", ""),
             status=obj.get("status", ""),
+            lec=obj.get("lec"), tx_errors=obj.get("tx_errors", 0), rx_errors=obj.get("rx_errors", 0),
+            rid=obj.get("rid", 0), tasks=obj.get("tasks"),
             message=obj.get("message", ""),
         )
     elif msg_type == "info":
@@ -127,6 +152,11 @@ def parse_message(line: str):
             firmware=obj.get("firmware", ""),
             version=obj.get("version", ""),
             hw=obj.get("hw", ""),
+            hw_version=obj.get("hw_version", ""),
+            rx_stats=obj.get("rx_stats") is True,
+            listen_only=obj.get("listen_only") is True,
+            periodic_v2=obj.get("periodic_v2") is True,
+            clock=obj.get("clock", ""),
         )
 
     return None
@@ -143,6 +173,9 @@ def build_can_start() -> str:
     return _to_json({"cmd": "can_start"})
 
 
+def build_can_listen() -> str:
+    return _to_json({"cmd": "can_listen"})
+
 def build_can_stop() -> str:
     return _to_json({"cmd": "can_stop"})
 
@@ -157,9 +190,9 @@ def build_send(can_id: int, ext: bool, data: list[int]) -> str:
 
 
 def build_periodic_start(can_id: int, ext: bool,
-                         data: list[int], period_ms: int) -> str:
+                         data: list[int], period_ms: int, *, rid: int) -> str:
     return _to_json({
-        "cmd": "periodic_start",
+        "cmd": "periodic_start", "rid": rid,
         "id": can_id,
         "ext": ext,
         "data": data,
@@ -167,8 +200,19 @@ def build_periodic_start(can_id: int, ext: bool,
     })
 
 
-def build_periodic_stop(can_id: int) -> str:
-    return _to_json({"cmd": "periodic_stop", "id": can_id})
+def build_periodic_stop(can_id: int, ext: bool | None = None, *, rid: int = 0) -> str:
+    obj = {"cmd": "periodic_stop", "id": can_id}
+    if ext is not None:
+        obj["ext"] = ext
+    if rid:
+        obj["rid"] = rid
+    return _to_json(obj)
+
+
+def build_periodic_control(cmd: str, rid: int) -> str:
+    if cmd not in ("periodic_stop_all", "get_periodic", "heartbeat"):
+        raise ValueError(cmd)
+    return _to_json({"cmd": cmd, "rid": rid})
 
 
 def build_set_bitrate(bitrate: int) -> str:

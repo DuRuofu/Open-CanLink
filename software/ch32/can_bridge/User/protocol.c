@@ -5,6 +5,7 @@
  * Uses minimal, stack-based JSON parsing (no heap allocation, no cJSON dependency).
  */
 
+#include "version.h"
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -14,312 +15,195 @@
 
 #define LINE_BUF_SIZE 512
 
-static char s_line_buf[LINE_BUF_SIZE];
-static int s_line_pos = 0;
-static bool s_skip_lf = false;  /* handle \r\n line endings */
+bridge_stats_t bridge_stats;
 
-void protocol_feed_byte(char c)
-{
-    /* Ignore \n immediately following \r (Windows \r\n) */
-    if (s_skip_lf) {
-        s_skip_lf = false;
-        if (c == '\n') {
-            return;  /* skip the LF after CR */
-        }
-    }
-
-    if (c == '\r') {
-        /* End of line via CR - mark to skip following LF */
-        s_skip_lf = true;
-        if (s_line_pos > 0) {
-            s_line_buf[s_line_pos] = '\0';
-            s_line_pos++;  /* signal that a line is ready (pos > 0 until consumed) */
-        }
-        return;
-    }
-
-    if (c == '\n') {
-        /* Standalone LF - end of line */
-        if (s_line_pos > 0) {
-            s_line_buf[s_line_pos] = '\0';
-            s_line_pos++;
-        }
-        return;
-    }
-
-    /* Append to buffer (ignore overflow) */
-    if (s_line_pos < LINE_BUF_SIZE - 1) {
-        s_line_buf[s_line_pos++] = c;
-    }
-}
-
-int protocol_get_line(char *line, size_t max_len)
-{
-    if (s_line_pos == 0) {
-        return 0;
-    }
-
-    /* Check if line is complete (null-terminated) */
-    if (s_line_buf[s_line_pos - 1] != '\0') {
-        return 0;  /* still accumulating */
-    }
-
-    /* Line is complete */
-    size_t copy_len = s_line_pos;
-    if (copy_len > max_len - 1) {
-        copy_len = max_len - 1;
-    }
-    memcpy(line, s_line_buf, copy_len);
-    line[copy_len] = '\0';
-
-    int result = (int)copy_len;
-    s_line_pos = 0;  /* consumed */
-    return result;
-}
+static char buffer[LINE_BUF_SIZE];
+static size_t used;
+static bool overflow, ready;
 
 void protocol_reset(void)
 {
-    s_line_pos = 0;
-    s_skip_lf = false;
+    used = 0;
+    overflow = ready = false;
 }
 
-/* ---- Minimal JSON parser ---- */
-
-/* Skip whitespace, return pointer to first non-space char */
-static const char *skip_space(const char *p)
+void protocol_feed_byte(char c)
 {
-    while (*p && isspace((unsigned char)*p)) p++;
-    return p;
-}
-
-/* Extract a quoted string value. p points to the opening quote. */
-static const char *parse_string(const char *p, char *out, size_t max)
-{
-    if (*p != '"') return NULL;
-    p++;
-    size_t i = 0;
-    while (*p && *p != '"' && i < max - 1) {
-        if (*p == '\\' && *(p + 1)) {
-            p++;
-            switch (*p) {
-            case '"':  out[i++] = '"'; break;
-            case '\\': out[i++] = '\\'; break;
-            case 'n':  out[i++] = '\n'; break;
-            case 't':  out[i++] = '\t'; break;
-            default:   out[i++] = *p; break;
-            }
-        } else {
-            out[i++] = *p;
-        }
-        p++;
-    }
-    out[i] = '\0';
-    if (*p == '"') p++;
-    return p;
-}
-
-/* Parse an integer value */
-static const char *parse_int(const char *p, int *val)
-{
-    bool neg = false;
-    if (*p == '-') { neg = true; p++; }
-    if (!isdigit((unsigned char)*p)) return NULL;
-    *val = 0;
-    while (isdigit((unsigned char)*p)) {
-        *val = *val * 10 + (*p - '0');
-        p++;
-    }
-    if (neg) *val = -(*val);
-    return p;
-}
-
-/* Parse an unsigned 32-bit integer */
-static const char *parse_uint32(const char *p, uint32_t *val)
-{
-    if (!isdigit((unsigned char)*p)) return NULL;
-    *val = 0;
-    while (isdigit((unsigned char)*p)) {
-        *val = *val * 10 + (*p - '0');
-        p++;
-    }
-    return p;
-}
-
-/* Find a key in a JSON object and return pointer to its value */
-static const char *find_key(const char *p, const char *key)
-{
-    p = skip_space(p);
-    if (*p != '{') return NULL;
-    p++;
-
-    while (*p) {
-        p = skip_space(p);
-        if (*p == '}') break;
-        if (*p == ',') { p++; continue; }
-
-        /* Parse key string */
-        char kbuf[64];
-        p = parse_string(p, kbuf, sizeof(kbuf));
-        if (!p) return NULL;
-
-        p = skip_space(p);
-        if (*p != ':') return NULL;
-        p++;  /* skip colon */
-
-        if (strcmp(kbuf, key) == 0) {
-            return p;  /* return pointer to value */
-        }
-
-        /* Skip value */
-        p = skip_space(p);
-        if (*p == '"') {
-            char dummy[256];
-            p = parse_string(p, dummy, sizeof(dummy));
-        } else if (*p == '{') {
-            int depth = 1;
-            p++;
-            while (*p && depth > 0) {
-                if (*p == '{') depth++;
-                if (*p == '}') depth--;
-                p++;
-            }
-        } else if (*p == '[') {
-            int depth = 1;
-            p++;
-            while (*p && depth > 0) {
-                if (*p == '[') depth++;
-                if (*p == ']') depth--;
-                p++;
-            }
-        } else {
-            while (*p && *p != ',' && *p != '}') p++;
-        }
-    }
-    return NULL;  /* key not found */
-}
-
-/* Parse a JSON array of unsigned integers. Returns count of parsed values. */
-static int parse_uint_array(const char *p, uint8_t *out, int max_count)
-{
-    p = skip_space(p);
-    if (*p != '[') return -1;
-    p++;
-
-    int count = 0;
-    while (*p && count < max_count) {
-        p = skip_space(p);
-        if (*p == ']') break;
-        if (*p == ',') { p++; continue; }
-
-        int val;
-        p = parse_int(p, &val);
-        if (!p) return -1;
-        if (val < 0 || val > 255) return -1;
-        out[count++] = (uint8_t)val;
-    }
-    return count;
-}
-
-bool protocol_parse(const char *line, parsed_cmd_t *cmd)
-{
-    if (!line || !cmd) return false;
-    memset(cmd, 0, sizeof(*cmd));
-
-    /* Look for "cmd" key */
-    const char *val = find_key(line, "cmd");
-    if (!val) return false;
-
-    val = skip_space(val);
-
-    char cmd_str[32];
-    if (*val == '"') {
-        val = parse_string(val, cmd_str, sizeof(cmd_str));
-        if (!val) return false;
+    if (ready) return;
+    if (c == '\r' || c == '\n') {
+        ready = used || overflow;
+    } else if (!c || used >= sizeof(buffer) - 1) {
+        overflow = true;
     } else {
-        return false;
+        buffer[used++] = c;
     }
+}
 
-    /* Dispatch by command name */
-    if (strcmp(cmd_str, "can_start") == 0) {
-        cmd->cmd = CMD_CAN_START;
-    } else if (strcmp(cmd_str, "can_stop") == 0) {
-        cmd->cmd = CMD_CAN_STOP;
-    } else if (strcmp(cmd_str, "set_bitrate") == 0) {
-        cmd->cmd = CMD_SET_BITRATE;
-        val = find_key(line, "bitrate");
-        if (val) parse_uint32(skip_space(val), &cmd->set_bitrate.bitrate);
-    } else if (strcmp(cmd_str, "set_filter") == 0) {
-        cmd->cmd = CMD_SET_FILTER;
-        /* Simplified: parse first filter entry */
-        val = find_key(line, "filter");
-        if (val) {
-            val = skip_space(val);
-            if (*val == '[') {
-                val++;
-                val = skip_space(val);
-                if (*val == '{') {
-                    const char *id_val = find_key(val, "id");
-                    const char *mask_val = find_key(val, "mask");
-                    const char *ext_val = find_key(val, "ext");
-                    if (id_val) parse_uint32(skip_space(id_val), &cmd->set_filter.id);
-                    if (mask_val) parse_uint32(skip_space(mask_val), &cmd->set_filter.mask);
-                    if (ext_val) {
-                        ext_val = skip_space(ext_val);
-                        cmd->set_filter.ext = (strncmp(ext_val, "true", 4) == 0);
-                    }
-                }
-            }
-        }
-    } else if (strcmp(cmd_str, "send") == 0) {
-        cmd->cmd = CMD_SEND;
-        val = find_key(line, "id");
-        if (!val) { cmd->cmd = CMD_UNKNOWN; return true; }
-        parse_uint32(skip_space(val), &cmd->send.id);
-        val = find_key(line, "ext");
-        if (val) {
-            val = skip_space(val);
-            cmd->send.ext = (strncmp(val, "true", 4) == 0);
-        }
-        val = find_key(line, "data");
-        if (val) {
-            int count = parse_uint_array(skip_space(val), cmd->send.data, 8);
-            cmd->send.dlc = (count >= 0 && count <= 8) ? (uint8_t)count : 0;
-        }
-    } else if (strcmp(cmd_str, "periodic_start") == 0) {
-        cmd->cmd = CMD_PERIODIC_START;
-        val = find_key(line, "id");
-        if (!val) { cmd->cmd = CMD_UNKNOWN; return true; }
-        parse_uint32(skip_space(val), &cmd->periodic.id);
-        val = find_key(line, "ext");
-        if (val) {
-            val = skip_space(val);
-            cmd->periodic.ext = (strncmp(val, "true", 4) == 0);
-        }
-        val = find_key(line, "data");
-        if (val) {
-            int count = parse_uint_array(skip_space(val), cmd->periodic.data, 8);
-            cmd->periodic.dlc = (count >= 0 && count <= 8) ? (uint8_t)count : 0;
-        }
-        val = find_key(line, "period_ms");
-        if (!val) { cmd->cmd = CMD_UNKNOWN; return true; }
-        {
-            uint32_t period;
-            parse_uint32(skip_space(val), &period);
-            cmd->periodic.period_ms = (period > 0) ? period : 100;
-        }
-    } else if (strcmp(cmd_str, "periodic_stop") == 0) {
-        cmd->cmd = CMD_PERIODIC_STOP;
-        val = find_key(line, "id");
-        if (val) parse_uint32(skip_space(val), &cmd->periodic.id);
-    } else if (strcmp(cmd_str, "get_status") == 0) {
-        cmd->cmd = CMD_GET_STATUS;
-    } else if (strcmp(cmd_str, "get_info") == 0) {
-        cmd->cmd = CMD_GET_INFO;
-    } else {
-        cmd->cmd = CMD_UNKNOWN;
-    }
+int protocol_get_line(char *line, size_t capacity)
+{
+    if (!ready || !line || !capacity) return 0;
+    size_t n = overflow || used >= capacity ? 0 : used;
+    memcpy(line, buffer, n);
+    line[n] = 0;
+    protocol_reset();
+    return (int)n + 1; /* empty invalid line signals an overflow */
+}
 
+/* Only the protocol's ASCII tokens, unsigned integers and booleans are accepted. */
+static bool take(const char **p, char ch)
+{
+    while (isspace((unsigned char)**p)) ++*p;
+    if (**p != ch) return false;
+    ++*p;
     return true;
+}
+
+static bool token(const char **p, char *out, size_t len)
+{
+    if (!take(p, '"')) return false;
+    while (**p != '"') {
+        if (len <= 1 || (unsigned char)**p < 32 || **p == '\\') return false;
+        *out++ = *(*p)++;
+        len--;
+    }
+    *out = 0;
+    ++*p;
+    return true;
+}
+
+static bool number(const char **p, uint32_t *value)
+{
+    while (isspace((unsigned char)**p)) ++*p;
+    if (!isdigit((unsigned char)**p)) return false;
+    if (**p == '0' && isdigit((unsigned char)(*p)[1])) return false;
+    uint32_t n = 0;
+    while (isdigit((unsigned char)**p)) {
+        uint32_t digit = *(*p)++ - '0';
+        if (n > (UINT32_MAX - digit) / 10) return false;
+        n = n * 10 + digit;
+    }
+    *value = n;
+    return true;
+}
+
+static bool boolean(const char **p, bool *out)
+{
+    while (isspace((unsigned char)**p)) ++*p;
+    if (!strncmp(*p, "true", 4)) *out = true;
+    else if (!strncmp(*p, "false", 5)) *out = false;
+    else return false;
+    *p += *out ? 4 : 5;
+    return true;
+}
+
+static bool filters(const char **p, parsed_cmd_t *cmd)
+{
+    if (!take(p, '[')) return false;
+    if (take(p, ']')) return true;
+    do {
+        if (cmd->set_filter.count == MAX_FILTER_ENTRIES || !take(p, '{')) return false;
+        filter_entry_t *f = &cmd->set_filter.entries[cmd->set_filter.count++];
+        unsigned seen = 0;
+        do {
+            char key[12];
+            if (!token(p, key, sizeof key) || !take(p, ':')) return false;
+            if (!strcmp(key, "id") && !(seen & 1) && number(p, &f->id)) seen |= 1;
+            else if (!strcmp(key, "mask") && !(seen & 2) && number(p, &f->mask)) seen |= 2;
+            else if (!strcmp(key, "ext") && !(seen & 4) && boolean(p, &f->ext)) seen |= 4;
+            else return false;
+        } while (take(p, ','));
+        if (!take(p, '}') || (seen & 3) != 3 ||
+            (f->id | f->mask) > (f->ext ? 0x1fffffffu : 0x7ffu)) return false;
+    } while (take(p, ','));
+    return take(p, ']');
+}
+
+bool protocol_parse(const char *p, parsed_cmd_t *cmd)
+{
+    if (!cmd) return false;
+    memset(cmd, 0, sizeof *cmd);
+    if (!p || !take(&p, '{')) return false;
+    char key[16], name[24] = {0};
+    uint32_t id = 0, period = 0, bitrate = 0;
+    bool ext = false;
+    uint8_t data[8], count = 0;
+    enum { NAME=1, ID=2, EXT=4, DATA=8, PERIOD=16, RATE=32, FILTER=64 };
+    unsigned seen = 0;
+    do {
+        if (!token(&p, key, sizeof key) || !take(&p, ':')) return false;
+        if (!strcmp(key, "rid")) {
+            if (cmd->rid || !number(&p, &cmd->rid) || !cmd->rid) return false;
+            continue;
+        }
+        unsigned field;
+        if (!strcmp(key, "cmd") && token(&p, name, sizeof name)) field = NAME;
+        else if (!strcmp(key, "id") && number(&p, &id)) field = ID;
+        else if (!strcmp(key, "ext") && boolean(&p, &ext)) field = EXT;
+        else if (!strcmp(key, "bitrate") && number(&p, &bitrate)) field = RATE;
+        else if (!strcmp(key, "period_ms") && number(&p, &period)) field = PERIOD;
+        else if (!strcmp(key, "filter") && filters(&p, cmd)) field = FILTER;
+        else if (!strcmp(key, "data") && take(&p, '[')) {
+            field = DATA;
+            if (!take(&p, ']')) {
+                do {
+                    uint32_t byte;
+                    if (count >= 8 || !number(&p, &byte) || byte > 255) return false;
+                    data[count++] = (uint8_t)byte;
+                } while (take(&p, ','));
+                if (!take(&p, ']')) return false;
+            }
+        } else return false;
+        if (seen & field) return false;
+        seen |= field;
+    } while (take(&p, ','));
+    if (!take(&p, '}') || !take(&p, 0) || !(seen & NAME)) return false;
+    if (cmd->rid && strcmp(name, "periodic_start") && strcmp(name, "periodic_stop") &&
+        strcmp(name, "periodic_stop_all") && strcmp(name, "get_periodic") &&
+        strcmp(name, "heartbeat")) return false;
+    if (!strcmp(name, "periodic_stop_all")) cmd->cmd = CMD_PERIODIC_STOP_ALL;
+    else if (!strcmp(name, "get_periodic")) cmd->cmd = CMD_GET_PERIODIC;
+    else if (!strcmp(name, "heartbeat") && cmd->rid) cmd->cmd = CMD_HEARTBEAT;
+    else if (!strcmp(name, "can_start")) cmd->cmd = CMD_CAN_START;
+    else if (!strcmp(name, "can_listen")) cmd->cmd = CMD_CAN_LISTEN;
+    else if (!strcmp(name, "can_stop")) cmd->cmd = CMD_CAN_STOP;
+    else if (!strcmp(name, "get_status")) cmd->cmd = CMD_GET_STATUS;
+#ifdef IAP_APP
+    else if (!strcmp(name, "enter_iap")) cmd->cmd = CMD_ENTER_IAP;
+#endif
+    else if (!strcmp(name, "led_test")) cmd->cmd = CMD_LED_TEST;
+    else if (!strcmp(name, "get_led")) cmd->cmd = CMD_GET_LED;
+    else if (!strcmp(name, "get_info")) cmd->cmd = CMD_GET_INFO;
+    else if (!strcmp(name, "set_bitrate")) {
+        cmd->cmd = CMD_SET_BITRATE;
+        cmd->set_bitrate.bitrate = bitrate;
+        return seen == (NAME | RATE);
+    } else if (!strcmp(name, "set_filter")) {
+        cmd->cmd = CMD_SET_FILTER;
+        return seen == (NAME | FILTER);
+    } else {
+        if (!strcmp(name, "send")) cmd->cmd = CMD_SEND;
+        if (!(seen & ID) || id > 0x1fffffffu) return false;
+        cmd->has_ext = (seen & EXT) != 0;
+        if (!ext && id > 0x7ffu && (cmd->has_ext || strcmp(name, "periodic_stop"))) return false;
+        if (!strcmp(name, "periodic_stop")) {
+            cmd->cmd = CMD_PERIODIC_STOP;
+            cmd->frame.id = id;
+            cmd->frame.ext = ext;
+            return (seen & ~EXT) == (NAME | ID);
+        }
+        if (!strcmp(name, "periodic_start") && period) cmd->cmd = CMD_PERIODIC_START;
+        else if (cmd->cmd != CMD_SEND) return false;
+        unsigned required = NAME | ID | DATA;
+        if (cmd->cmd == CMD_PERIODIC_START) required |= PERIOD;
+        if ((seen & ~EXT) != required) return false;
+        cmd->frame.id = id;
+        cmd->frame.ext = ext;
+        cmd->frame.dlc = count;
+        memcpy(cmd->frame.data, data, count);
+        cmd->frame.period_ms = period;
+        return true;
+    }
+    return seen == NAME;
 }
 
 /* ---- JSON builders ---- */
@@ -335,7 +219,7 @@ int protocol_build_response(const char *cmd_name, bool ok, const char *message,
 }
 
 int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
-                             const uint8_t *data, uint32_t timestamp_ms,
+                             const uint8_t *data, const rx_time_t *stamp,
                              char *out, size_t max_len)
 {
     int pos = snprintf(out, max_len,
@@ -348,7 +232,7 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
         return (int)(max_len - 1);
     }
 
-    for (uint8_t i = 0; i < dlc; i++) {
+    for (uint8_t i = 0; !stamp->rtr && i < dlc; i++) {
         int remaining = (int)max_len - pos;
         if (remaining <= 1) break;  /* no room */
         int added = snprintf(out + pos, (size_t)remaining, "%s%u",
@@ -359,8 +243,12 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
 
     int remaining = (int)max_len - pos;
     if (remaining > 1) {
+        char coarse[11] = "";
+        if (stamp->ms) snprintf(coarse, sizeof coarse, "%lu", (unsigned long)stamp->ms);
         int added = snprintf(out + pos, (size_t)remaining,
-            "],\"timestamp_ms\":%lu}\n", (unsigned long)timestamp_ms);
+            "],\"timestamp_ms\":%lu,\"timestamp_us\":%s%0*u,\"seq\":%lu,\"rtr\":%s}\n",
+            (unsigned long)stamp->ms, coarse, stamp->ms ? 3 : 1, stamp->sub_us,
+            (unsigned long)stamp->seq, stamp->rtr ? "true" : "false");
         if (added > 0 && added < remaining) pos += added;
     }
 
@@ -368,22 +256,28 @@ int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
 }
 
 int protocol_build_status(const char *state, int tx_errors, int rx_errors,
-                           bool bus_off, char *out, size_t max_len)
+                           bool bus_off, unsigned lec, char *out, size_t max_len)
 {
     return snprintf(out, max_len,
         "{\"type\":\"status\",\"state\":\"%s\",\"tx_errors\":%d,"
-        "\"rx_errors\":%d,\"bus_off\":%s}\n",
+        "\"rx_errors\":%d,\"bus_off\":%s,\"lec\":%u,"
+        "\"rx_seq\":%lu,\"fifo_overruns\":%lu,\"usb_failures\":%lu,"
+        "\"invalid_dlc\":%lu,\"command_overflows\":%lu,\"rx_drops\":%lu,\"rx_peak\":%lu}\n",
         state ? state : "unknown", tx_errors, rx_errors,
-        bus_off ? "true" : "false");
+        bus_off ? "true" : "false", lec,
+        (unsigned long)bridge_stats.seq, (unsigned long)bridge_stats.fifo_overruns,
+        (unsigned long)bridge_stats.usb_failures, (unsigned long)bridge_stats.invalid_dlc,
+        (unsigned long)bridge_stats.command_overflows,
+        (unsigned long)bridge_stats.rx_drops, (unsigned long)bridge_stats.rx_peak);
 }
 
 int protocol_build_info(const char *firmware, const char *version,
-                         const char *hw, char *out, size_t max_len)
+                         const char *hw, const char *clock, char *out, size_t max_len)
 {
     return snprintf(out, max_len,
         "{\"type\":\"info\",\"firmware\":\"%s\",\"version\":\"%s\","
-        "\"hw\":\"%s\"}\n",
+        "\"hw\":\"%s\",\"hw_version\":\"" PCB_VERSION "\",\"clock\":\"%s\",\"periodic_v2\":true,\"listen_only\":true,\"rx_stats\":true}\n",
         firmware ? firmware : "unknown",
         version ? version : "0.0.0",
-        hw ? hw : "unknown");
+        hw ? hw : "unknown", clock);
 }

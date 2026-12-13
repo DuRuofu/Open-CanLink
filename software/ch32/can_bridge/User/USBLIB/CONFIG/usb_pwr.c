@@ -72,8 +72,12 @@ RESULT PowerOff()
  *
  * @return    USB_SUCCESS.
  */
+#include "command_handler.h"
 void Suspend(void)
 {
+#ifdef IAP_APP
+    periodic_revoke();
+#endif
 	uint32_t i =0;
 	uint16_t wCNTR; 
 

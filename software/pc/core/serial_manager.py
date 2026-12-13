@@ -1,6 +1,6 @@
 """Serial Manager - 串口通信管理，线程安全"""
 import threading
-from PySide6.QtCore import QObject, Signal, QThread, QMutex
+from PySide6.QtCore import QObject, Signal, QThread, Slot, QTimer
 
 
 class SerialWorker(QObject):
@@ -16,11 +16,16 @@ class SerialWorker(QObject):
     def __init__(self):
         super().__init__()
         self.serial_port = None
+        self.capture = None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.read_data)
         self.is_running = False
         self._lock = threading.Lock()
         self._read_error_count = 0
 
-    def open_serial(self, port_name, baud_rate):
+    @Slot()
+    def open_serial(self):
+        port_name, baud_rate = self.settings
         """打开串口"""
         import serial
         try:
@@ -30,10 +35,12 @@ class SerialWorker(QObject):
                 bytesize=serial.EIGHTBITS,
                 parity=serial.PARITY_NONE,
                 stopbits=serial.STOPBITS_ONE,
+                write_timeout=0.1,
                 timeout=0.1
             )
             self.is_running = True
             self._read_error_count = 0
+            self.timer.start(5)
             self.connected.emit()
         except Exception as e:
             self.error_occurred.emit(f"串口打开失败: {str(e)}")
@@ -53,6 +60,8 @@ class SerialWorker(QObject):
                 return False
             try:
                 self.serial_port.write(data.encode('utf-8'))
+                if self.capture:
+                    self.capture.feed("out", data)
             except Exception as e:
                 self.error_occurred.emit(f"数据发送失败: {str(e)}")
                 return False
@@ -68,6 +77,8 @@ class SerialWorker(QObject):
             try:
                 if self.serial_port.in_waiting > 0:
                     data = self.serial_port.read(self.serial_port.in_waiting)
+                    if self.capture:
+                        self.capture.feed("in", data)
                     self._read_error_count = 0
             except Exception as e:
                 self._read_error_count += 1
@@ -95,9 +106,10 @@ class SerialManager(QObject):
     def __init__(self):
         super().__init__()
         self._worker = None
+        self._log_manager = None
         self._thread = None
         self._is_connected = False
-        self._timer = None
+        self._partial_log = ""
 
     @property
     def is_connected(self):
@@ -107,6 +119,8 @@ class SerialManager(QObject):
         """连接串口"""
         if self._is_connected:
             return False
+        if self._thread:
+            self.disconnect()
 
         self._thread = QThread()
         self._worker = SerialWorker()
@@ -115,43 +129,40 @@ class SerialManager(QObject):
         self._worker.connected.connect(self._on_connected)
         self._worker.disconnected.connect(self._on_disconnected)
         self._worker.device_lost.connect(self._on_device_lost)
-        self._worker.error_occurred.connect(lambda e: self._on_error(e, log_manager))
-        self._worker.data_received.connect(lambda d: self._on_data_received(d, log_manager))
-        self._worker.data_sent.connect(lambda d: self._on_sent(d, log_manager))
+        # Bound QObject slots marshal worker events to the GUI thread. A lambda
+        # runs in the emitter thread and must never append to a QTextBrowser.
+        self._log_manager = log_manager
+        self._worker.error_occurred.connect(self._on_error)
+        self._worker.data_received.connect(self._on_data_received)
+        self._worker.data_sent.connect(self._on_sent)
 
-        from PySide6.QtCore import QTimer
-        self._timer = QTimer()
-        self._timer.timeout.connect(self._worker.read_data)
-
-        self._thread.started.connect(
-            lambda: self._worker.open_serial(port_name, baud_rate)
-        )
+        self._partial_log = ""
+        self._worker.settings = port_name, baud_rate
+        self._thread.started.connect(self._worker.open_serial)
+        self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
-        self._timer.start(10)
         return True
 
     def disconnect(self):
         """断开串口"""
         if self._worker:
             self._worker.close_serial()
-        if self._timer:
-            self._timer.stop()
         if self._thread:
             self._thread.quit()
             if not self._thread.wait(3000):
                 self._thread.terminate()
                 self._thread.wait(1000)
         # Clean up Qt objects to prevent leaks on reconnect
-        if self._timer:
-            self._timer.deleteLater()
-            self._timer = None
-        if self._worker:
-            self._worker.deleteLater()
-            self._worker = None
+        self._worker = None
         if self._thread:
             self._thread.deleteLater()
             self._thread = None
         self._is_connected = False
+
+    def set_capture(self, capture):
+        if self._worker:
+            with self._worker._lock:
+                self._worker.capture = capture
 
     def send(self, data):
         """发送数据"""
@@ -170,21 +181,37 @@ class SerialManager(QObject):
     def _on_device_lost(self):
         """设备意外断开（拔线/复位），自动清理"""
         self._is_connected = False
-        if self._timer:
-            self._timer.stop()
         self.disconnected.emit()
 
-    def _on_error(self, msg, log_manager):
+    @Slot(str)
+    def _on_error(self, msg):
+        if self.sender() is not self._worker:
+            return
+        log_manager = self._log_manager
         self.error_occurred.emit(msg)
         if log_manager:
             log_manager.error(msg)
 
-    def _on_data_received(self, data, log_manager):
+    @Slot(str)
+    def _on_data_received(self, data):
+        if self.sender() is not self._worker:
+            return
+        log_manager = self._log_manager
         self.data_received.emit(data)
         if log_manager:
-            log_manager.recv(data)
+            lines = (self._partial_log + data).split("\n")
+            self._partial_log = lines.pop()[-4096:]
+            for line in lines:
+                if line.startswith('{"type":"rx",'):
+                    continue
+                if not line.startswith('{"type":"response","cmd":"heartbeat",') or '"status":"ok"' not in line:
+                    log_manager.recv(line + "\n")
 
-    def _on_sent(self, data, log_manager):
+    @Slot(str)
+    def _on_sent(self, data):
+        if self.sender() is not self._worker:
+            return
+        log_manager = self._log_manager
         self.data_sent.emit(data)
-        if log_manager:
+        if log_manager and not data.startswith('{"cmd":"heartbeat",'):
             log_manager.send(data)

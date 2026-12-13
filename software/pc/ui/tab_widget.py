@@ -1,14 +1,16 @@
-"""Tab Widget - 右侧标签页容器"""
-from PySide6.QtWidgets import QTabWidget
+"""CAN workspaces with navigation in the main toolbar."""
+from PySide6.QtWidgets import QStackedWidget, QTabBar
 
 
-class TabWidget(QTabWidget):
-    """标签页容器"""
-
+class TabWidget(QStackedWidget):
     def __init__(self):
         super().__init__()
-        self.setTabPosition(QTabWidget.TabPosition.North)
+        self.bar = QTabBar()
+        self.bar.setDrawBase(False)
+        self.bar.setExpanding(False)
+        self.bar.currentChanged.connect(self.setCurrentIndex)
+        self.currentChanged.connect(self.bar.setCurrentIndex)
 
     def add_tab(self, widget, title):
-        """添加标签页"""
-        self.addTab(widget, title)
+        self.addWidget(widget)
+        self.bar.addTab(title)

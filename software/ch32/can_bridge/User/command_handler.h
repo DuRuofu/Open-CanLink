@@ -14,11 +14,14 @@
 
 /* Call once at startup */
 void command_handler_init(void);
+void periodic_revoke(void);
+void periodic_watchdog(void);
+bool periodic_revoked(void);
 
 /* Process a parsed JSON command. Writes JSON response into out[]. */
 int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len);
 
-/* Call every 10ms from main loop to service periodic CAN frames */
+/* Call every 1ms from main loop to service periodic CAN frames */
 void command_handler_periodic_tick(void);
 
 #endif

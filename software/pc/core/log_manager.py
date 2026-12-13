@@ -6,15 +6,24 @@ from html import escape
 class LogManager:
     """日志管理器，提供统一的日志格式和彩色输出"""
 
-    COLOR_MAP = {
-        "INFO": "#808080",    # 灰色
-        "SEND": "#1E90FF",    # 道奇蓝
-        "RECV": "green",      # 绿色
-        "ERROR": "red",       # 红色
-        "WARNING": "orange",  # 橙色
-    }
+    LIGHT = dict(INFO="#516479", SEND="#155bbe", RECV="#08766f", ERROR="#bf3445", WARNING="#93570b")
+    DARK = dict(INFO="#acbfd2", SEND="#79baff", RECV="#61dbc1", ERROR="#ff929e", WARNING="#ffcc80")
+
+    def set_dark(self, dark):
+        colors = self.DARK if dark else self.LIGHT
+        if self._text_browser and colors != self.colors:
+            bar = self._text_browser.verticalScrollBar()
+            position = bar.value()
+            tail = position >= bar.maximum() - 1
+            html = self._text_browser.toHtml()
+            for key, color in self.colors.items():
+                html = html.replace("color:" + color, "color:" + colors[key])
+            self._text_browser.setHtml(html)
+            bar.setValue(bar.maximum() if tail else position)
+        self.colors = colors
 
     def __init__(self, text_browser=None):
+        self.colors = self.LIGHT
         self._text_browser = text_browser
 
     def set_text_browser(self, text_browser):
@@ -27,7 +36,7 @@ class LogManager:
             return
 
         timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        color = self.COLOR_MAP.get(msg_type, "black")
+        color = self.colors.get(msg_type, "black")
         formatted_msg = f'<span style="color: {color}">[{timestamp}] [{msg_type}] {escape(message)}</span>'
 
         self._text_browser.append(formatted_msg)

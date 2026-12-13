@@ -87,7 +87,9 @@ void Set_USBConfig( )
  */
 void Enter_LowPowerMode(void)
 {  
+#ifndef IAP_BOOT
  	printf("usb enter low power mode\r\n");
+#endif
 	bDeviceState=SUSPENDED;
 } 
 
@@ -101,7 +103,9 @@ void Enter_LowPowerMode(void)
 void Leave_LowPowerMode(void)
 {
 	DEVICE_INFO *pInfo=&Device_Info;
+#ifndef IAP_BOOT
 	printf("usb leave low power mode\r\n"); 
+#endif
 	if (pInfo->Current_Configuration!=0)bDeviceState=CONFIGURED; 
 	else bDeviceState = ATTACHED; 
 } 

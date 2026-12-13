@@ -3,9 +3,14 @@
  */
 
 #include "ring_buffer.h"
+#ifdef IAP_APP
+#include "protocol.h"
+#include "command_handler.h"
+#endif
 
 void ring_buffer_init(ring_buffer_t *rb)
 {
+    rb->discarding = false;
     rb->head = 0;
     rb->tail = 0;
 }
@@ -18,12 +23,18 @@ void ring_buffer_write_isr(ring_buffer_t *rb, uint8_t byte)
         next = 0;
     }
 
-    /* Buffer full — silently drop the oldest byte */
-    if (next == rb->tail) {
-        rb->tail++;
-        if (rb->tail >= RING_BUFFER_SIZE) {
-            rb->tail = 0;
-        }
+    /* Reserve one byte for a poison marker. Never let a truncated command
+     * be joined with a later one, even when its delimiter was dropped. */
+    if (rb->discarding) {
+        if (byte != '\n' || next == rb->tail) return;
+        rb->discarding = false;
+    } else if ((next + 1u) % RING_BUFFER_SIZE == rb->tail) {
+        rb->discarding = true;
+        byte = 0;
+#ifdef IAP_APP
+        ++bridge_stats.command_overflows;
+        periodic_revoke();
+#endif
     }
 
     rb->buf[rb->head] = byte;
@@ -37,10 +48,7 @@ bool ring_buffer_read(ring_buffer_t *rb, uint8_t *byte)
     }
 
     *byte = rb->buf[rb->tail];
-    rb->tail++;
-    if (rb->tail >= RING_BUFFER_SIZE) {
-        rb->tail = 0;
-    }
+    rb->tail = (rb->tail + 1u) % RING_BUFFER_SIZE;
     return true;
 }
 

@@ -1,41 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
+import sys
+from pathlib import Path
 
-block_cipher = None
+sys.path.insert(0, SPECPATH)
+from core.firmware import BUNDLED, versions
 
-a = Analysis(
-    ['main.py'],
-    pathex=[],
-    binaries=[],
-    datas=[('logo.png', '.')],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
-    noarchive=False,
-)
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
-
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    [],
-    name='SerialPort',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon='logo.png',
-)
+versions(BUNDLED.read_bytes())
+name = "Open-CanLink"
+mac = sys.platform == "darwin"
+a = Analysis(["main.py"], datas=[("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware")])
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [] if mac else a.binaries, [] if mac else a.datas,
+          exclude_binaries=mac, name=name, console=False, upx=False,
+          icon=None if mac else "logo.png")
+if mac:
+    files = COLLECT(exe, a.binaries, a.datas, name=name, upx=False)
+    app = BUNDLE(files, name=name + ".app", icon="logo.png",
+                 bundle_identifier="com.open-can-link.desktop",
+                 info_plist={"NSHighResolutionCapable": True})

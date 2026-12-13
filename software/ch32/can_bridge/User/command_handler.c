@@ -7,6 +7,8 @@
  *   - get_info reports CH32V203 hardware
  */
 
+#include "version.h"
+#include "ws2812.h"
 #include "command_handler.h"
 #include "can_driver.h"
 #include "protocol.h"
@@ -30,19 +32,65 @@ typedef struct {
 } periodic_frame_t;
 
 static periodic_frame_t s_periodic[MAX_PERIODIC_FRAMES];
-static uint32_t         s_tick_ms;
+extern volatile uint32_t g_sys_tick_ms;
+extern const char *bridge_clock;
 
-/* ── Init ── */
+/* Only the main loop mutates slots. Interrupts latch expiry even during USB waits. */
+static volatile uint32_t renewed_ms;
+static volatile uint32_t lease;
+static volatile bool revoked;
+static const char *periodic_fault;
+
+void periodic_revoke(void) { revoked = true; }
+bool periodic_revoked(void) { return revoked; }
+
+void periodic_watchdog(void)
+{
+    if (lease && g_sys_tick_ms - renewed_ms >= 200u) periodic_revoke();
+}
 
 void command_handler_init(void)
 {
-    s_tick_ms = 0;
+    lease = 0;
+    periodic_fault = NULL;
+    revoked = false;
     for (int i = 0; i < MAX_PERIODIC_FRAMES; i++) {
         s_periodic[i].active = false;
     }
 }
 
-/* ── Process ── */
+static void check_lease(void)
+{
+    periodic_watchdog();
+    if (lease) {
+        can_status_t status;
+        can_driver_get_status(&status);
+        if (status.state != CAN_STATE_RUNNING) periodic_revoke();
+    }
+    if (revoked) command_handler_init();
+}
+
+static int snapshot(const char *name, uint32_t rid, bool ok, const char *error,
+                    char *out, size_t cap)
+{
+    int n = snprintf(out, cap,
+        "{\"type\":\"response\",\"cmd\":\"%s\",\"rid\":%lu,\"status\":\"%s\","
+        "\"message\":\"%s\",\"tasks\":[", name, (unsigned long)rid, ok ? "ok" : "error", error);
+    if (n < 0 || (size_t)n >= cap) return 0;
+    bool any = false;
+    for (int i = 0; i < MAX_PERIODIC_FRAMES; ++i) {
+        periodic_frame_t *p = &s_periodic[i];
+        if (!p->active) continue;
+        int k = snprintf(out+n, cap-n, "%s[%lu,%d]", any ? "," : "", (unsigned long)p->id, p->ext);
+        if (k < 0 || (size_t)k >= cap-n) return 0;
+        n += k;
+        any = true;
+    }
+    if (!any) lease = 0;
+    if (cap-n < 4) return 0;
+    memcpy(out+n, "]}\n", 4);
+    return n+3;
+}
 
 int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 {
@@ -51,14 +99,19 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
     bool        ok     = true;
     const char *errmsg = "";
 
+    check_lease();
     switch (cmd->cmd) {
 
     case CMD_CAN_START:
-        can_driver_start();
+    case CMD_CAN_LISTEN:
+        ok = can_driver_start(cmd->cmd == CMD_CAN_LISTEN);
+        if (!ok) errmsg = "Start failed: stop CAN before switching mode";
         break;
 
+    case CMD_ENTER_IAP:
     case CMD_CAN_STOP:
         can_driver_stop();
+        command_handler_init();
         break;
 
     case CMD_SET_BITRATE:
@@ -66,7 +119,8 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
             cmd->set_bitrate.bitrate == 250000 ||
             cmd->set_bitrate.bitrate == 500000 ||
             cmd->set_bitrate.bitrate == 1000000) {
-            can_driver_set_bitrate(cmd->set_bitrate.bitrate);
+            ok = can_driver_set_bitrate(cmd->set_bitrate.bitrate);
+            if (!ok) errmsg = "Stop CAN before configuring bitrate";
         } else {
             ok     = false;
             errmsg = "Unsupported bitrate (use 125000/250000/500000/1000000)";
@@ -74,27 +128,46 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
         break;
 
     case CMD_SET_FILTER: {
-        can_filter_entry_t entry;
-        entry.id   = cmd->set_filter.id;
-        entry.mask = cmd->set_filter.mask;
-        entry.ext  = cmd->set_filter.ext;
-        can_driver_set_filter(&entry, 1);
+        can_filter_entry_t entries[MAX_FILTER_ENTRIES];
+        for (unsigned i = 0; i < cmd->set_filter.count; ++i) {
+            const filter_entry_t *f = &cmd->set_filter.entries[i];
+            entries[i] = (can_filter_entry_t){f->id, f->mask, f->ext};
+        }
+        can_driver_set_filter(entries, cmd->set_filter.count);
         break;
     }
 
     case CMD_SEND:
-        ok = can_driver_send(cmd->send.id, cmd->send.ext,
-                              cmd->send.dlc, cmd->send.data);
+        ok = can_driver_send(cmd->frame.id, cmd->frame.ext,
+                              cmd->frame.dlc, cmd->frame.data);
         if (!ok) {
-            errmsg = "TX failed — CAN not running?";
+            can_status_t st;
+            can_driver_get_status(&st);
+            return snprintf(out, max_len,
+                "{\"type\":\"response\",\"cmd\":\"send\",\"status\":\"error\","
+                "\"message\":\"%s\",\"lec\":%u,\"tx_errors\":%u,\"rx_errors\":%u}\n",
+                can_driver_tx_error(), st.lec, st.tx_errors, st.rx_errors);
         }
         break;
 
     case CMD_PERIODIC_START: {
-        /* Find free slot or reuse same ID */
+        can_status_t status;
+        can_driver_get_status(&status);
+        if (status.state != CAN_STATE_RUNNING) {
+            ok = false;
+            errmsg = status.state == CAN_STATE_LISTEN ? "listen_only" :
+                     status.state == CAN_STATE_BUS_OFF ? "bus_off" : "CAN not running";
+            break;
+        }
+        if (!cmd->rid) {
+            ok = false;
+            errmsg = "Requires rid and heartbeat";
+            break;
+        }
         int slot = -1;
         for (int i = 0; i < MAX_PERIODIC_FRAMES; i++) {
-            if (s_periodic[i].active && s_periodic[i].id == cmd->periodic.id) {
+            if (s_periodic[i].active && s_periodic[i].id == cmd->frame.id &&
+                s_periodic[i].ext == cmd->frame.ext) {
                 slot = i;
                 break;
             }
@@ -111,22 +184,46 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
             ok     = false;
             errmsg = "No free periodic slot (max 4)";
         } else {
+            periodic_fault = NULL;
+            renewed_ms = g_sys_tick_ms;
+            lease = cmd->rid;
             s_periodic[slot].active       = true;
-            s_periodic[slot].id           = cmd->periodic.id;
-            s_periodic[slot].ext          = cmd->periodic.ext;
-            s_periodic[slot].dlc          = cmd->periodic.dlc;
-            memcpy(s_periodic[slot].data, cmd->periodic.data, 8);
-            s_periodic[slot].period_ms    = cmd->periodic.period_ms;
-            s_periodic[slot].last_send_ms = s_tick_ms;
+            s_periodic[slot].id           = cmd->frame.id;
+            s_periodic[slot].ext          = cmd->frame.ext;
+            s_periodic[slot].dlc          = cmd->frame.dlc;
+            memcpy(s_periodic[slot].data, cmd->frame.data, 8);
+            s_periodic[slot].period_ms    = cmd->frame.period_ms;
+            s_periodic[slot].last_send_ms = g_sys_tick_ms;
         }
         break;
     }
 
-    case CMD_PERIODIC_STOP:
+    case CMD_PERIODIC_STOP: {
+        periodic_frame_t *match = NULL;
         for (int i = 0; i < MAX_PERIODIC_FRAMES; i++) {
-            if (s_periodic[i].active && s_periodic[i].id == cmd->periodic.id) {
-                s_periodic[i].active = false;
+            periodic_frame_t *p = &s_periodic[i];
+            if (!p->active || p->id != cmd->frame.id ||
+                (cmd->has_ext && p->ext != cmd->frame.ext)) continue;
+            if (match) {
+                ok = false;
+                errmsg = "Ambiguous ID: specify ext";
+                break;
             }
+            match = p;
+        }
+        if (ok && match) match->active = false;
+        break;
+    }
+    case CMD_PERIODIC_STOP_ALL:
+        command_handler_init();
+        break;
+    case CMD_GET_PERIODIC:
+        break;
+    case CMD_HEARTBEAT:
+        if (lease && lease == cmd->rid) renewed_ms = g_sys_tick_ms;
+        else {
+            ok = false;
+            errmsg = periodic_fault ? periodic_fault : "Periodic lease inactive";
         }
         break;
 
@@ -135,14 +232,26 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
         can_driver_get_status(&st);
         const char *state_str = "stopped";
         if (st.state == CAN_STATE_RUNNING) state_str = "running";
+        else if (st.state == CAN_STATE_LISTEN) state_str = "listen_only";
         else if (st.state == CAN_STATE_BUS_OFF) state_str = "bus_off";
         return protocol_build_status(state_str, st.tx_errors, st.rx_errors,
-                                      st.bus_off, out, max_len);
+                                      st.bus_off, st.lec, out, max_len);
+    }
+
+    case CMD_LED_TEST:
+        return protocol_build_response("led_test", true, "", out, max_len);
+
+    case CMD_GET_LED: {
+        extern uint32_t led_grb;
+        return snprintf(out, max_len,
+            "{\"type\":\"led\",\"grb\":%lu,\"pa7_grb\":%ld,\"dma_done\":%u,\"dma_error\":%u}\n",
+            (unsigned long)led_grb, (long)ws2812_readback(), !!DMA_GetFlagStatus(DMA1_FLAG_TC3),
+            !!DMA_GetFlagStatus(DMA1_FLAG_TE3));
     }
 
     case CMD_GET_INFO:
-        return protocol_build_info("open-can-link", "0.1.0",
-                                    "CH32V203+TJA1051T", out, max_len);
+        return protocol_build_info("open-can-link", BRIDGE_VERSION,
+                                    "CH32V203+TJA1051T", bridge_clock, out, max_len);
 
     default:
         ok     = false;
@@ -154,6 +263,8 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 
     const char *cmd_name = "unknown";
     switch (cmd->cmd) {
+    case CMD_ENTER_IAP:      cmd_name = "enter_iap";      break;
+    case CMD_CAN_LISTEN:     cmd_name = "can_listen"; break;
     case CMD_CAN_START:      cmd_name = "can_start";      break;
     case CMD_CAN_STOP:       cmd_name = "can_stop";       break;
     case CMD_SET_BITRATE:    cmd_name = "set_bitrate";    break;
@@ -161,9 +272,14 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
     case CMD_SEND:           cmd_name = "send";           break;
     case CMD_PERIODIC_START: cmd_name = "periodic_start"; break;
     case CMD_PERIODIC_STOP:  cmd_name = "periodic_stop";  break;
+    case CMD_PERIODIC_STOP_ALL: cmd_name = "periodic_stop_all"; break;
+    case CMD_GET_PERIODIC: cmd_name = "get_periodic"; break;
+    case CMD_HEARTBEAT: cmd_name = "heartbeat"; break;
     default: break;
     }
 
+    if (cmd->cmd >= CMD_PERIODIC_START && cmd->cmd <= CMD_HEARTBEAT)
+        return snapshot(cmd_name, cmd->rid, ok, errmsg, out, max_len);
     return protocol_build_response(cmd_name, ok, errmsg, out, max_len);
 }
 
@@ -171,18 +287,25 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 
 void command_handler_periodic_tick(void)
 {
-    s_tick_ms += 10;  /* assumes called every 10ms */
+    check_lease();
+    if (!lease) return;
+    uint32_t now = g_sys_tick_ms;
 
     for (int i = 0; i < MAX_PERIODIC_FRAMES; i++) {
         if (!s_periodic[i].active) continue;
 
         periodic_frame_t *pf = &s_periodic[i];
-        uint32_t elapsed = s_tick_ms - pf->last_send_ms;
+        uint32_t elapsed = now - pf->last_send_ms;
 
         /* Handle timer wraparound */
         if (elapsed >= pf->period_ms) {
-            can_driver_send(pf->id, pf->ext, pf->dlc, pf->data);
-            pf->last_send_ms = s_tick_ms;
+            if (revoked || !can_driver_send(pf->id, pf->ext, pf->dlc, pf->data)) {
+                const char *reason = revoked ? "revoked" : can_driver_tx_error();
+                command_handler_init();
+                periodic_fault = reason;
+                return;
+            }
+            pf->last_send_ms = now;
         }
     }
 }

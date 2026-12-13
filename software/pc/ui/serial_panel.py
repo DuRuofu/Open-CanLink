@@ -1,9 +1,10 @@
 """Serial Panel - 串口配置面板"""
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QGroupBox, QLabel, QComboBox, QPushButton, QSizePolicy
+    QWidget, QVBoxLayout, QGridLayout,
+    QGroupBox, QLabel, QComboBox, QPushButton, QSizePolicy, QProgressBar
 )
 from PySide6.QtCore import Qt, QSettings
+
 
 
 class SerialPanel(QWidget):
@@ -16,35 +17,65 @@ class SerialPanel(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
 
-        group = QGroupBox("串口配置")
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        group = QGroupBox("设备连接")
         grid = QGridLayout(group)
-
-        # 串口选择
-        grid.addWidget(QLabel("串口:"), 0, 0)
+        grid.setContentsMargins(2, 4, 2, 2)
+        grid.setSpacing(8)
         self.combo_ports = QComboBox()
+        self.combo_ports.setMinimumContentsLength(12)
+        self.combo_ports.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_ports.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        grid.addWidget(self.combo_ports, 0, 1)
-
-        # 刷新按钮
+        grid.addWidget(self.combo_ports, 0, 0, 1, 2)
         self.btn_refresh = QPushButton("刷新")
-        self.btn_refresh.setFixedWidth(60)
         grid.addWidget(self.btn_refresh, 0, 2)
-
-        # 波特率选择
-        grid.addWidget(QLabel("波特率:"), 1, 0)
+        grid.addWidget(QLabel("波特率"), 1, 0)
         self.combo_baudrate = QComboBox()
         self.combo_baudrate.addItems(["9600", "19200", "38400", "57600", "115200",
-                                       "230400", "460800", "921600"])
+                                      "230400", "460800", "921600"])
         self.combo_baudrate.setCurrentText("115200")
-        self.combo_baudrate.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        grid.addWidget(self.combo_baudrate, 1, 1, 1, 2)
-
-        # 连接按钮
+        grid.addWidget(self.combo_baudrate, 1, 1)
         self.btn_connect = QPushButton("连接")
-        grid.addWidget(self.btn_connect, 2, 0, 1, 3)
-
+        self.btn_connect.setObjectName("primary")
+        grid.addWidget(self.btn_connect, 1, 2)
+        grid.setColumnStretch(1, 1)
         layout.addWidget(group)
-        layout.addStretch()
+
+        card = QGroupBox("设备信息")
+        fields = QGridLayout(card)
+        fields.setContentsMargins(2, 4, 2, 2)
+        fields.setVerticalSpacing(8)
+        self.values = []
+        for row, text in enumerate(("硬件型号", "PCB 版本", "设备固件", "时钟来源")):
+            label = QLabel(text)
+            label.setObjectName("muted")
+            fields.addWidget(label, row, 0)
+            value = QLabel("—")
+            value.setTextFormat(Qt.TextFormat.PlainText)
+            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            fields.addWidget(value, row, 1)
+            self.values.append(value)
+        self.values[2].setObjectName("metric")
+        self.iap_progress = QProgressBar()
+        self.iap_progress.hide()
+        fields.addWidget(self.iap_progress, 4, 0, 1, 2)
+        layout.addWidget(card)
+
+    def show_info(self, info=None):
+        self.info = info
+        if not info:
+            for label in self.values[:4]:
+                label.setText("—")
+            return
+        boot = info.firmware == "ocl-v203-iap"
+        values = ["CH32V203 · IAP" if boot else info.hw,
+                  f"V{info.hw_version}" if info.hw_version else "",
+                  ("IAP v" if boot else "v") + info.version if info.version else "",
+                  {"HSI": "HSI · 内部", "HSE": "HSE · 外部"}.get(info.clock, info.clock)]
+        for label, value in zip(self.values, values):
+            label.setText(value or "未上报")
 
     def get_port(self):
         return self.combo_ports.currentText()
@@ -54,8 +85,10 @@ class SerialPanel(QWidget):
 
     def set_port_list(self, ports):
         """设置串口列表"""
+        current = self.get_port()
         self.combo_ports.clear()
         self.combo_ports.addItems(ports)
+        self.combo_ports.setCurrentText(current)
 
     def set_connected_state(self, connected):
         """设置连接后的界面状态"""

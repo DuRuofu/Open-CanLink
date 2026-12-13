@@ -16,6 +16,10 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 
 ## Host → Device 命令
 
+### CH32 USB 固件升级
+
+安装 IAP 的 CH32V203C8 应用支持 `{"cmd":"enter_iap"}`。收到成功响应后设备重启并重新枚举，CAN 通信停止。后续使用 [USB 升级协议](../software/ch32/can_bridge/README.md#usb-升级)。ESP32 固件不使用此命令。
+
 ### 发送 CAN 报文
 
 ```json
@@ -39,6 +43,7 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 ```json
 {
   "cmd": "periodic_start",
+  "rid": 41,
   "id": 512,
   "ext": false,
   "data": [1, 0, 0, 0, 0, 0, 0, 0],
@@ -59,9 +64,31 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 ```json
 {
   "cmd": "periodic_stop",
+  "rid": 42,
+  "ext": false,
   "id": 512
 }
 ```
+
+### CH32 v0.4.0 周期任务控制
+
+仅当 `get_info` 返回 `"periodic_v2":true` 时启用。每次请求使用新的正整数 `rid`（1 至 4294967295），心跳重复最近一次成功启动的 rid。最多四个任务，按 (id, ext) 区分。相同键重新启动会更新原槽，全部任务共用一个心跳。启动必须带 rid，设备接受后立即开始计时。旧版纯 ID 停止请求仅在无歧义时可用，重复停止有效。旧客户端需升级才能启动周期任务。
+
+每行单独发送，以下示例接在启动 41 后。实际运行时需持续发送心跳。
+
+```jsonl
+{"cmd":"heartbeat","rid":41}
+{"cmd":"get_periodic","rid":43}
+{"cmd":"periodic_stop_all","rid":44}
+```
+
+响应中的 tasks 是处理时的活动键列表，第二项 0 表示标准帧，1 表示扩展帧。命令拒绝时检查 status 和 message，确认超时应停止续期、查询状态并根据需要全停。全停保持 CAN 运行，can_stop 还会停止控制器。
+
+```json
+{"type":"response","cmd":"get_periodic","rid":43,"status":"ok","message":"","tasks":[[512,0]]}
+```
+
+上位机在确认后约 50 ms 发送下一次心跳。固件从成功启动或有效心跳起 200 ms 到期，普通查询不续期。USB 复位、挂起、检测到 bus-off、周期发送失败或进入 IAP 也会撤销周期任务。心跳不能恢复已清除的任务。此保护仅覆盖周期调度，不能撤回已发出的帧，不能保证电机停机。
 
 ### 设置 CAN 波特率
 
@@ -82,17 +109,25 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 {
   "cmd": "set_filter",
   "filter": [
-    {"id": 0x100, "mask": 0x7F0}
+    {"id": 256, "mask": 2032, "ext": false}
   ]
 }
 ```
 
+CH32 支持最多四条规则。传空数组恢复全接收。停止时更新的是下次启动配置，运行时立即写入过滤器。
+
 ### 打开 / 关闭 CAN 接口
 
-```json
-{"cmd": "can_start"}
-{"cmd": "can_stop"}
+每行一条命令，先停止，选择速率，再选择一种启动命令。此例为 CH32 v0.5.1 的只听流程。需要发送或应答时用 `can_start` 替换 `can_listen`。
+
+```jsonl
+{"cmd":"can_stop"}
+{"cmd":"set_bitrate","bitrate":500000}
+{"cmd":"can_listen"}
+{"cmd":"get_status"}
 ```
+
+仅在 `get_info` 返回 `"listen_only":true` 时可请求只听。启动后核对状态 `listen_only` 或 `running`，不匹配则停止。禁止直接在运行中切换模式或速率。只听使用 CAN Silent 和收发器 S 高电平，不发送 ACK。板载 120 Ω 终端仍接入总线。
 
 ---
 
@@ -128,13 +163,15 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
   "state": "running",
   "tx_errors": 0,
   "rx_errors": 0,
+  "lec": 0,
   "bus_off": false
 }
 ```
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| state | string | `"stopped"` / `"running"` / `"bus_off"` |
+| state | string | `"stopped"` / `"running"` / `"listen_only"` / `"bus_off"` |
+| lec | int | 最近一次 CAN 错误码（CH32 v0.5.1） |
 | tx_errors | int | 发送错误计数 |
 | rx_errors | int | 接收错误计数 |
 | bus_off | bool | 是否进入总线关闭状态 |
@@ -159,7 +196,10 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
   "type": "response",
   "cmd": "send",
   "status": "error",
-  "message": "CAN bus not started"
+  "message": "tx_timeout",
+  "lec": 3,
+  "tx_errors": 128,
+  "rx_errors": 0
 }
 ```
 
@@ -172,17 +212,23 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 
 ---
 
+CH32 v0.5.1 的发送失败原因有 `stopped`、`listen_only`、`invalid_frame`、`bus_off`、`no_mailbox`、`revoked` 和 `tx_timeout`。无法解析的命令或参数返回通用错误。状态和驱动发送失败回包包含 TEC、REC 及 LEC 快照。LEC 0–7 依次为无错误、填充、格式、ACK、隐性位、显性位、CRC 和软件置位。LEC 为最近错误，可能随重试变化，不能单独用它判断接线故障。启动时重新初始化控制器，错误计数也会重置。
+
 ## 完整命令列表
 
 | 命令 | 说明 |
 |------|------|
-| `can_start` | 启动 CAN 接口 |
+| `can_start` | 正常模式启动 CAN 接口 |
+| `can_listen` | CH32 只听模式启动 |
 | `can_stop` | 停止 CAN 接口 |
 | `set_bitrate` | 设置波特率 |
 | `set_filter` | 设置 ID 过滤 |
 | `send` | 发送单帧 CAN 报文 |
 | `periodic_start` | 开始周期发送 |
-| `periodic_stop` | 停止周期发送 |
+| `periodic_stop` | 停止指定周期任务 |
+| `periodic_stop_all` | CH32 v2 全停周期任务 |
+| `get_periodic` | CH32 v2 查询活动键 |
+| `heartbeat` | CH32 v2 周期任务续期 |
 | `get_status` | 查询总线状态 |
 | `get_info` | 查询设备信息 |
 
@@ -190,12 +236,16 @@ USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
 
 ## 设备信息响应
 
+`hw` 为硬件型号，`version` 为设备固件版本。CH32 应用从 0.3.1 开始提供 `hw_version`，表示固件针对的 PCB 版本。可选的 `clock` 表示启动时实际使用的时钟源。旧固件缺少的字段由上位机显示为“未上报”。
+
 ```json
 {
   "type": "info",
   "firmware": "open-can-link",
-  "version": "0.1.0",
-  "hw": "ESP32-S3 + TJA1051T"
+  "version": "0.3.1",
+  "hw": "CH32V203+TJA1051T",
+  "hw_version": "1.0",
+  "clock": "HSI"
 }
 ```
 
@@ -219,3 +269,20 @@ JSON 盯着看就能理解，二进制需要翻协议文档对着字节偏移量
 **性能够用。** 日常调试场景（115200bps 下约 115 帧/秒）完全覆盖。高负载 CAN 总线下瓶颈是 USB CDC 波特率而非 JSON 开销。如需 3000+ 帧/秒持续记录，建议提高波特率或考虑专业 CAN 分析仪。
 
 **权衡。** JSON 每帧约 100 字节 vs 二进制约 14 字节。这是一个调试工具，优先级是「先让人理解，再让机器优化」。
+
+## CH32 v0.6.1 接收时间与统计
+
+get_info 的 rx_stats 为 true 表示支持接收统计。RX 保留 timestamp_ms，增加 timestamp_us、seq、rtr。微秒时间来自 CAN1 RX1 中断读取 FIFO 时的 TIM2 计数，包含中断延迟，未校准绝对误差。由 32 位毫秒和毫秒内计数拼成，约 49.7 天回绕。远程帧保留 DLC，data 为空。
+
+每个有效接收帧入软件队列前分配一个 32 位 seq，按模 2³² 递增。get_status 附加自本次开机以来的计数，重启后重新计算基准。
+
+| 字段 | 含义 |
+|---|---|
+| rx_seq | 最近一次分配的序号，包含尚未上传的帧 |
+| fifo_overruns | 硬件 FIFO 溢出标志观测次数，无法反推精确丢帧数 |
+| rx_drops / rx_peak | 128 帧软件队列溢出或停止时清除的帧数 / 历史峰值 |
+| usb_failures | USB CDC 发送等待超时次数，含控制响应 |
+| invalid_dlc | DLC 超过 8 的丢弃次数 |
+| command_overflows | USB 命令环溢出次数。丢弃受损行并撤销周期任务，按换行恢复解析 |
+
+序号缺口只反映编号之后的缺失，不能覆盖硬件 FIFO 之前的损失。主机应同时比对独立发送端载荷序号、硬件统计与落盘行数。

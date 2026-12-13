@@ -1,117 +1,39 @@
-# SerialPort - 串口上位机模板
+# Open-CanLink 上位机
 
-用于快速开发测试用上位机软件的模板项目，基于 PySide6 构建。
+通过 USB 串口连接 ESP32-S3 或 CH32V203，监视 CAN 帧、发送单帧或周期帧、保存快捷指令、配置过滤器和导出日志。
 
-## 功能特性
+## 启动与构建
 
-- **串口通信**：自动扫描串口、支持多种波特率、线程安全通信
-- **日志系统**：彩色日志输出、实时显示、导出保存
-- **可扩展标签页**：预留多个标签页，可根据项目需求扩展功能
-- **模块化架构**：UI 与业务分离，便于维护和扩展
+| 平台 | 双击运行源码 | 双击构建 | 可分发成品 |
+| --- | --- | --- | --- |
+| macOS | [Open-CanLink.command](Open-CanLink.command) | [Build.command](Build.command) | `dist/Open-CanLink.app` |
+| Windows | [Open-CanLink.bat](Open-CanLink.bat) | [Build.bat](Build.bat) | `dist/Open-CanLink.exe` |
 
-## 应用图标
+构建在对应目标系统上执行，推荐先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。脚本优先复用本机 .venv，构建环境缺依赖时由 uv 按 uv.lock 安装。首次安装需要联网。只运行源码也可用 Python 3.12+。请保留源码目录结构，桌面可创建快捷方式。分发时只需复制整个 .app 或单个 .exe，已内置 Python、Qt 和 CH32 升级包。
 
-项目根目录下的 `logo.png` 作为应用程序图标。
+## 连接与升级
 
-如需更换图标，请替换 `logo.png` 文件（建议尺寸 256x256 或更大）。
+- 选择串口并连接，从设备的 `get_info` 响应读取硬件型号、PCB 版本、固件版本和时钟。旧版固件省略的字段会显示“未上报”。PCB 版本是固件声明的适用板号。
+- 连接时会先请求停止 CAN。选择速率和工作模式后点击 **启动 CAN**。支持只听的 CH32 默认选中 **只听**，不会应答，也无法发送。两板互测时双方都选 **正常**。切换前先停止 CAN。未上报只听能力的固件只提供正常模式。
+- 周期任务要求 CH32 v0.4.0 及以上上报 periodic_v2。旧固件和 ESP32 的周期操作禁用。出现“状态未知”时请点 **全部停止** 并检查确认。不要用停止发送代替驱动器停机保护。
+- **周期发送** 展开周期配置和列表。右上角 **工具** 可刷新设备信息、查询总线状态，或在 CH32 v0.3.2 及以上使用 **指示灯自检**。
+- 启动 CAN 后点击 **录制** 持续写入 SQLite。暂停、清表和切换页面不影响录制。**快照** 仅保存当前表格，完整 CSV 请使用 **工具 → 录制文件导出 CSV**。详见[录制与恢复](../../docs/pc_upper_computer.md#连续录制与恢复)。
+- 右上角 **外观** 支持跟随系统、浅色、深色，选择会保存在本机。
+- 选择 CH32 串口，打开 **工具 → CH32 固件升级**，核对目标与版本后选择 **使用内置固件**。也可以选择本地 .iap。升级期间保持供电，完成后重新连接即可。只有已装 IAP 的 CH32V203C8 V1.0 支持此流程。ESP32 使用独立的固件下载方式。
+- 升级失败可重新选择同一 USB 设备和完整包进行恢复。首次安装和恢复说明见 [CH32 开发指南](../ch32/can_bridge/README.md)。
 
-## 界面预览
+## 维护固件和发版
 
-- **左侧**：串口配置（端口、波特率、连接按钮）+ 通信日志
-- **右侧**：多标签页，当前包含"数据收发"和3个预留标签页
+CH32 版本定义在 [version.h](../ch32/can_bridge/User/version.h)。每次 `dev.sh build` 会校验并同步应用升级包至 [firmware/can_bridge.iap](firmware/can_bridge.iap)。将它与上位机源码一同纳入版本控制，Windows 构建机就不需要配置 WCH。不会打入引导程序或整片镜像。
 
-## 项目结构
+Mac 上检测到默认 WCH 工具链或设置了 WCH_ROOT 时，双击构建会先重新编译 CH32。其他情况默认优先使用本机 CH32 obj 下的升级包，找不到时使用已同步的包。发布时可显式指定来源。在本目录执行以下命令。
 
-```
-SerialPort/
-├── main.py                 # 程序入口
-├── core/                   # 核心模块
-│   ├── serial_manager.py  # 串口管理
-│   └── log_manager.py     # 日志管理
-├── ui/                    # 用户界面
-│   ├── main_window.py     # 主窗口
-│   ├── serial_panel.py    # 串口配置面板
-│   ├── log_panel.py       # 日志面板
-│   ├── tab_widget.py      # 标签页容器
-│   └── tabs/              # 功能标签页
-│       ├── data_exchange_tab.py
-│       └── placeholder_tab.py
-├── utils/                  # 工具函数
-│   └── helpers.py
-├── pyproject.toml         # 项目配置
-└── CLAUDE.md              # Claude Code 指南
+```sh
+uv run python tools/sync_firmware.py               # 同步本机 CH32 构建结果
+uv run python tools/build.py --rebuild            # macOS 从 CH32 源码开始构建
+uv run python tools/build.py --bundled            # 使用已同步的包
+uv run python tools/build.py --firmware file.iap  # 同步指定包并构建
+uv run python -m unittest discover -s tests       # 离线测试
 ```
 
-## 环境要求
-
-- Python 3.12+
-- PySide6 6.9.1+
-- pyserial 3.5+
-
-## 安装运行
-
-```bash
-# 安装依赖
-uv sync
-
-# 运行程序
-uv run python main.py
-```
-
-## 扩展指南
-
-### 添加新标签页
-
-1. 在 `ui/tabs/` 下创建新的 tab 类
-
-```python
-# ui/tabs/my_tab.py
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
-
-class MyTab(QWidget):
-    def __init__(self):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("我的功能"))
-        
-    def on_data_received(self, data):
-        """处理接收到的数据"""
-        pass
-```
-
-2. 在 `ui/main_window.py` 中添加
-
-```python
-from .tabs.my_tab import MyTab
-# 在 _setup_ui 中
-self.tab_widget.add_tab(MyTab(), "我的功能")
-```
-
-### 串口数据流
-
-1. SerialManager 在独立线程中通过 QTimer 轮询串口数据
-2. 收到数据后通过 Signal 传递到主线程
-3. MainWindow 收到数据后分发给当前活动的 Tab
-
-## 设计原则
-
-1. **UI 与业务分离**：业务逻辑在 core/，UI 在 ui/
-2. **线程安全**：串口操作在 QThread 中，通过 Signal 与主线程通信
-3. **信号槽通信**：避免直接调用，通过 Qt 信号槽解耦
-4. **预留扩展**：新增功能只需添加新 Tab 类
-
-## 打包发布
-
-使用 PyInstaller 打包为可执行文件。
-
-```bash
-# 安装打包依赖（使用 uv）
-uv add --dev pyinstaller pillow
-
-# 打包（当前目录）
-uv run pyinstaller main.spec
-```
-
-打包完成后，可执行文件位于 `dist/SerialPort/` 目录。
-
-`.gitignore` 已配置忽略 `build/`、`dist/`、`.venv/` 等目录。
+构建会检查型号、PCB 版本、入口、长度与 CRC32，随后运行成品的 `--check-firmware` 自检。升级时还会检查设备标识和重启后回报的版本。CRC32 不提供来源认证，请只用可信固件。脚本没有配置开发者签名或公证。

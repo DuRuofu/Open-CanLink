@@ -20,44 +20,22 @@ extern "C" {
 typedef enum {
     CMD_UNKNOWN,
     CMD_CAN_START,
+    CMD_CAN_LISTEN,
     CMD_CAN_STOP,
     CMD_SET_BITRATE,
     CMD_SET_FILTER,
     CMD_SEND,
     CMD_PERIODIC_START,
     CMD_PERIODIC_STOP,
+    CMD_PERIODIC_STOP_ALL,
+    CMD_GET_PERIODIC,
+    CMD_HEARTBEAT,
     CMD_GET_STATUS,
     CMD_GET_INFO,
+    CMD_LED_TEST,
+    CMD_GET_LED,
+    CMD_ENTER_IAP,
 } cmd_type_t;
-
-/* ---- Parsed command ---- */
-
-typedef struct {
-    cmd_type_t cmd;
-    union {
-        struct {
-            uint32_t id;
-            bool ext;
-            uint8_t data[8];
-            uint8_t dlc;
-        } send;
-        struct {
-            uint32_t id;
-            bool ext;
-            uint8_t data[8];
-            uint8_t dlc;
-            uint32_t period_ms;
-        } periodic;
-        struct {
-            uint32_t bitrate;
-        } set_bitrate;
-        struct {
-            uint32_t id;
-            uint32_t mask;
-            bool ext;
-        } set_filter;
-    };
-} parsed_cmd_t;
 
 /* ---- Filter entry ---- */
 
@@ -68,6 +46,30 @@ typedef struct {
     uint32_t mask;
     bool ext;
 } filter_entry_t;
+
+/* ---- Parsed command ---- */
+
+typedef struct {
+    cmd_type_t cmd;
+    uint32_t rid;
+    bool has_ext;
+    union {
+        struct {
+            uint32_t id;
+            bool ext;
+            uint8_t data[8];
+            uint8_t dlc;
+            uint32_t period_ms;
+        } frame;
+        struct {
+            uint32_t bitrate;
+        } set_bitrate;
+        struct {
+            uint8_t count;
+            filter_entry_t entries[MAX_FILTER_ENTRIES];
+        } set_filter;
+    };
+} parsed_cmd_t;
 
 /* ---- Line buffer ---- */
 
@@ -99,6 +101,19 @@ int protocol_get_line(char *line, size_t max_len);
  */
 bool protocol_parse(const char *line, parsed_cmd_t *cmd);
 
+typedef struct {
+    uint32_t ms, seq;
+    uint16_t sub_us;
+    bool rtr;
+} rx_time_t;
+
+typedef struct {
+    volatile uint32_t seq, fifo_overruns, invalid_dlc, rx_drops, rx_peak;
+    uint32_t usb_failures;
+    volatile uint32_t command_overflows;
+} bridge_stats_t;
+extern bridge_stats_t bridge_stats;
+
 /* ---- JSON builders (output buffers should be at least 256 bytes) ---- */
 
 /**
@@ -118,20 +133,20 @@ int protocol_build_response(const char *cmd_name, bool ok, const char *message,
  * @brief Build a received CAN frame JSON (type: rx).
  */
 int protocol_build_rx_frame(uint32_t id, bool ext, uint8_t dlc,
-                             const uint8_t *data, uint32_t timestamp_ms,
+                             const uint8_t *data, const rx_time_t *stamp,
                              char *out, size_t max_len);
 
 /**
  * @brief Build a status update JSON (type: status).
  */
 int protocol_build_status(const char *state, int tx_errors, int rx_errors,
-                           bool bus_off, char *out, size_t max_len);
+                           bool bus_off, unsigned lec, char *out, size_t max_len);
 
 /**
  * @brief Build a device info JSON (type: info).
  */
 int protocol_build_info(const char *firmware, const char *version,
-                         const char *hw, char *out, size_t max_len);
+                         const char *hw, const char *clock, char *out, size_t max_len);
 
 /**
  * @brief Reset the line buffer (e.g., on connection loss).

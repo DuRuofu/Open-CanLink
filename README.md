@@ -42,7 +42,7 @@ USB OTG (GPIO20/19)      →  USB-C 数据线  (CDC 虚拟串口)
 
 > **V1.0 打板前请核对供电。** PCB 中 U2（TJA1051T/3）的 VCC 与 C8 接在独立的 `5V` 网络，USB VBUS 接在 `+5V` 网络。网表中未见两者相连，U2 可能无法获得供电。
 >
-> V1.0 的 CAN_S 接 PA2，当前 [CH32 固件](software/ch32/can_bridge/User/Main.c) 使用 PB15。板载 R3（120 Ω）直接跨接 CANH 和 CANL，接入总线时请计入终端电阻。
+> V1.0 的 CAN_S 接 PA2，[CH32 固件](software/ch32/can_bridge/) 已适配。板载 R3（120 Ω）直接跨接 CANH 和 CANL，接入总线时请计入终端电阻。
 
 | 模块 | 型号 |
 |------|------|
@@ -75,6 +75,8 @@ CAN 2.0A / 2.0B，11/29-bit ID，0~8 字节数据，波特率 125k/250k/500k/1M�
 
 ## 快速开始
 
+CH32V203 的编译、下载和双板测试请见 [CH32 开发指南](software/ch32/can_bridge/)。
+
 ```bash
 # ESP32 固件
 cd software/esp32/can_bridge
@@ -84,7 +86,7 @@ get_idf60 && idf.py set-target esp32s3 && idf.py build && idf.py -p <PORT> flash
 cd software/pc && uv sync && uv run python main.py
 ```
 
-连接设备后，在 CAN 收发标签页点击「CAN Start」即可开始收发。
+上位机连接后先通过 `get_info` 识别设备，确认 CAN 已停止。选择速率和模式后点击 **启动 CAN**。支持只听的 CH32 默认选中只听，两板互测时两端都要选择 **正常**。双击启动、构建及内置 CH32 固件升级见 [上位机说明](software/pc/README.md)。
 
 ---
 
@@ -94,7 +96,7 @@ USB CDC 共用同一套 JSON 命令协议。用任何串口终端都能直接和
 
 ```bash
 echo '{"cmd":"can_start"}' > /dev/ttyACM0
-echo '{"cmd":"send","id":0x123,"ext":false,"data":[1,2,3]}' > /dev/ttyACM0
+echo '{"cmd":"send","id":291,"ext":false,"data":[1,2,3]}' > /dev/ttyACM0
 ```
 
 完整协议见 [docs/protocol.md](docs/protocol.md)。选择 JSON 而非二进制协议的设计考量也记录在该文件中。
@@ -113,6 +115,7 @@ open-can-link/
 │   │   ├── test/             # 硬件模块测试
 │   │   └── ref/              # 参考代码
 │   ├── ch32/                 # CH32V203 固件（方案 B）
+│   │   ├── can_bridge/       # USB-CAN 固件与双板测试
 │   │   └── ref/              # 参考代码
 │   └── pc/                   # PC 上位机（两套硬件通用）
 ├── hardware/                 # 硬件设计
@@ -135,9 +138,12 @@ open-can-link/
 
 ## 未来计划
 
+CH32 v0.6.1 支持周期心跳、只听、微秒接收时间和分层丢帧统计。上位机支持[连续录制与恢复](docs/pc_upper_computer.md#连续录制与恢复)。后续继续验证长时间采集与异常工况。详见[软件开发计划与底盘需求评审](docs/roadmap.md)，含已复现问题、实施顺序和验收条件。
+
+**v0.3.3 使用提示**：扩展帧 ID 大于 0x7FF 时，上位机单停和“全部停止”都可能未生效。CH32 可用 `can_stop` 清除周期任务并停止 CAN，需核实设备确认和实际总线状态。停止发帧不能保证电机停转。
+
 - **Wi-Fi 无线模式**（ESP32-S3 方案 A 专属）：设备自建热点，网页调试
 - **网关模式**（ESP32-S3 方案 A 专属）：接入现有网络，提供 TCP / WebSocket 接口
-- **CH32V203 固件开发**：完整实现 USB-CDC ↔ CAN 桥接，与 PC 上位机对接
 
 ---
 

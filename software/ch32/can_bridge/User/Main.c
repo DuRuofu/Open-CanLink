@@ -5,14 +5,16 @@
  * Architecture: bare-metal super loop + ISR callbacks.
  *
  * Hardware:
- *   CH32V203C8T6 @ 144MHz
- *   CAN1 Remap1: PB9=TX, PB8=RX, PB15=STB (TJA1051)
+ *   CH32V203C8T6 @ 96MHz
+ *   CAN1 Remap1: PB9=TX, PB8=RX, PA2=STB (TJA1051)
  *   USB CDC: PA11=D-, PA12=D+ (WCH USBLIB)
  *   Debug UART: PA9=TX (USART1, 115200)
- *   WS2812 LED: PA7 (SPI1 MOSI + DMA)
+ *   WS2812 LED: PA7 (TIM3 CH2 + DMA)
  */
 
+#include "version.h"
 #include "debug.h"
+#include "iap.h"
 #include "ch32v20x.h"
 #include <string.h>
 
@@ -38,12 +40,46 @@ extern int usb_cdc_send(const uint8_t *data, uint16_t len);
 
 /* ── System tick (incremented by TIM2 ISR every 1ms) ── */
 
-volatile uint32_t g_sys_tick_ms = 0;
+extern volatile uint32_t g_sys_tick_ms;
+/* Snapshot before the debug probe changes the PLL configuration. */
+const char *bridge_clock;
+uint32_t led_grb;
+static uint32_t test_start;
+static bool testing;
+
+static void update_led(uint32_t now)
+{
+    static uint32_t previous, activity_start;
+    static bool active;
+    static const uint32_t rgb[] = {WS2812_RED, WS2812_GREEN, WS2812_BLUE};
+    can_status_t st;
+    can_driver_get_status(&st);
+    if (previous != st.transfers) {
+        previous = st.transfers;
+        if (!active) {
+            active = true;
+            activity_start = now;
+        }
+    }
+    if (now - activity_start >= 180) active = false;
+    uint32_t step = (now - test_start) / 600;
+    if (step >= 3) testing = false;
+
+    if (st.bus_off) led_grb = WS2812_RED;
+    else if (!GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_4)) led_grb = 0x101010;
+    else if (testing) led_grb = rgb[step];
+    else if (st.state == CAN_STATE_STOPPED) led_grb = WS2812_BLUE;
+    else if (active && now - activity_start < 90) led_grb = 0x101010;
+    else if (st.state == CAN_STATE_LISTEN) led_grb = 0x100010; /* cyan */
+    else led_grb = WS2812_GREEN;
+    ws2812_set_packed(led_grb);
+    ws2812_update();
+}
 
 /* ── Forward declarations ── */
 
 static void send_json_line(const char *line);
-static void tim2_init(void);
+void tim2_init(void);
 
 /* ════════════════════════════════════════════════════════════════════ */
 
@@ -52,12 +88,13 @@ int main(void)
     /* ── 1. Core setup ── */
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_1);
     SystemCoreClockUpdate();
+    bridge_clock = (RCC->CFGR0 & RCC_PLLSRC) ? "HSE" : "HSI";
     Delay_Init();
     USART_Printf_Init(115200);
 
     printf("\r\n");
     printf("=============================================\r\n");
-    printf("  open-can-link Bridge Firmware v0.1.0\r\n");
+    printf("  open-can-link Bridge Firmware v" BRIDGE_VERSION " PCB v" PCB_VERSION "\r\n");
     printf("  HW: CH32V203C8T6 + TJA1051T\r\n");
     printf("  F_CPU: %u Hz\r\n", (unsigned int)SystemCoreClock);
     printf("=============================================\r\n");
@@ -69,8 +106,10 @@ int main(void)
     ws2812_set_packed(WS2812_BLUE);
     ws2812_update();
 
-    /* CAN: PB9=TX, PB8=RX, PB15=STB, 500kbps default */
-    can_driver_init(GPIO_Pin_9, GPIO_Pin_8, GPIO_Pin_15, 500000);
+    /* CAN: PB9=TX, PB8=RX, PA2=STB, 500kbps default */
+    can_driver_init(GPIO_Pin_9, GPIO_Pin_8, GPIO_Pin_2, 500000);
+    GPIO_InitTypeDef key = { .GPIO_Pin = GPIO_Pin_4, .GPIO_Mode = GPIO_Mode_IPU };
+    GPIO_Init(GPIOB, &key);
     command_handler_init();
 
     /* ── 3. System tick (100μs → 1ms) ── */
@@ -90,12 +129,15 @@ int main(void)
 
     uint32_t last_periodic = 0;
     uint32_t last_status   = 0;
+    uint32_t last_led = 0;
+    test_start = g_sys_tick_ms;
+    testing = true;
 
     while (1)
     {
         /*
          * A. CAN → USB
-         *    Poll CAN1 FIFO0. On frame received, build JSON and
+         *    Drain the CAN1 RX1 software queue. On frame received, build JSON and
          *    send to host via USB CDC bulk-IN endpoint.
          */
         {
@@ -103,22 +145,18 @@ int main(void)
             bool     can_ext;
             uint8_t  can_dlc;
             uint8_t  can_data[8];
-            uint32_t can_ts;
+            rx_time_t can_ts;
 
             if (can_driver_poll_receive(&can_id, &can_ext, &can_dlc,
                                          can_data, &can_ts)) {
                 char json_line[256];
-                uint32_t ts_ms = g_sys_tick_ms;
                 int len = protocol_build_rx_frame(can_id, can_ext, can_dlc,
-                                                   can_data, ts_ms,
+                                                   can_data, &can_ts,
                                                    json_line, sizeof(json_line));
                 if (len > 0) {
                     send_json_line(json_line);
                 }
 
-                /* Quick blink: set green briefly */
-                ws2812_set_packed(WS2812_GREEN);
-                ws2812_update();
             }
         }
 
@@ -132,58 +170,58 @@ int main(void)
             uint8_t byte;
             while (ring_buffer_read(&g_usb_rx_ring, &byte)) {
                 protocol_feed_byte((char)byte);
+                if (byte == '\n' || byte == '\r') break;
             }
 
             char line[512];
             while (protocol_get_line(line, sizeof(line)) > 0) {
-                printf("CMD: %s\r\n", line);
-
                 parsed_cmd_t cmd;
                 if (protocol_parse(line, &cmd)) {
-                    char response[256];
+                    if (cmd.cmd == CMD_LED_TEST) {
+                        test_start = g_sys_tick_ms;
+                        testing = true;
+                    }
+                    static char response[320];
                     int rlen = command_handler_process(&cmd, response,
                                                         sizeof(response));
                     if (rlen > 0) {
                         send_json_line(response);
+#ifdef IAP_APP
+                        if (cmd.cmd == CMD_ENTER_IAP) {
+                            Delay_Ms(80);
+                            IAP_REQUEST[0] = IAP_KEY;
+                            IAP_REQUEST[1] = ~IAP_KEY;
+                            NVIC_SystemReset();
+                        }
+#endif
                     }
                 } else {
                     /* Invalid JSON */
                     char err_resp[128];
-                    int rlen = protocol_build_response(NULL, false,
-                                "Invalid JSON", err_resp, sizeof(err_resp));
+                    bool frame_error = cmd.cmd == CMD_SEND;
+                    int rlen = protocol_build_response(frame_error ? "send" : NULL, false,
+                                frame_error ? "invalid_frame" : "Invalid command or parameters",
+                                err_resp, sizeof(err_resp));
                     if (rlen > 0) send_json_line(err_resp);
                 }
             }
         }
 
         /*
-         * C. Periodic CAN transmit (every 10ms)
+         * C. Periodic CAN transmit (every 1ms)
          */
-        if (g_sys_tick_ms - last_periodic >= 10) {
+        if (g_sys_tick_ms - last_periodic >= 1) {
             command_handler_periodic_tick();
             last_periodic = g_sys_tick_ms;
         }
 
-        /*
-         * D. Status LED refresh (every 2s)
-         */
+        if (g_sys_tick_ms - last_led >= 20) {
+            last_led = g_sys_tick_ms;
+            update_led(last_led);
+        }
         if (g_sys_tick_ms - last_status >= 2000) {
             can_status_t st;
             can_driver_get_status(&st);
-
-            switch (st.state) {
-            case CAN_STATE_RUNNING:
-                ws2812_set_packed(WS2812_GREEN);
-                break;
-            case CAN_STATE_BUS_OFF:
-                ws2812_set_packed(WS2812_RED);
-                break;
-            default:
-                ws2812_set_packed(WS2812_BLUE);
-                break;
-            }
-            ws2812_update();
-
             printf("STATUS: state=%d tx_err=%u rx_err=%u\r\n",
                    st.state, st.tx_errors, st.rx_errors);
             last_status = g_sys_tick_ms;
@@ -198,44 +236,6 @@ static void send_json_line(const char *line)
     size_t len = strlen(line);
     if (len == 0) return;
 
-    /* Append CR LF */
-    char buf[512];
-    size_t total = len;
-    if (total > sizeof(buf) - 2) total = sizeof(buf) - 2;
-    memcpy(buf, line, total);
-    buf[total]     = '\r';
-    buf[total + 1] = '\n';
-    total += 2;
-
-    usb_cdc_send((const uint8_t *)buf, (uint16_t)total);
-}
-
-/* ── TIM2: 100μs tick ── */
-
-static void tim2_init(void)
-{
-    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, ENABLE);
-
-    TIM_TimeBaseInitTypeDef tim = {0};
-    /* APB1 = 72MHz. Timer clock = 72MHz (since APB1 prescaler ≠ 1, timer clock = 2×APB1) */
-    /* Wait — on CH32V203, when APB1 prescaler ≠ 1, the timer clock is doubled. */
-    /* PCLK1 = HCLK/2 = 72MHz. → Timer clock = 144MHz. */
-    /* 100μs: prescaler=14 → 144MHz/15 = 9.6MHz; period=960 → 9.6MHz/960 = 100μs */
-    /* Actually let me use simpler: prescaler=143 → 144MHz/144 = 1MHz; period=100 → 1MHz/100 = 10kHz → 100μs */
-    tim.TIM_Period        = 100 - 1;         /* 99 → 100 counts */
-    tim.TIM_Prescaler     = 144 - 1;         /* 143 → 144 divider */
-    tim.TIM_ClockDivision = TIM_CKD_DIV1;
-    tim.TIM_CounterMode   = TIM_CounterMode_Up;
-    TIM_TimeBaseInit(TIM2, &tim);
-
-    TIM_ITConfig(TIM2, TIM_IT_Update, ENABLE);
-
-    NVIC_InitTypeDef nvic = {0};
-    nvic.NVIC_IRQChannel    = TIM2_IRQn;
-    nvic.NVIC_IRQChannelPreemptionPriority = 1;
-    nvic.NVIC_IRQChannelSubPriority        = 1;
-    nvic.NVIC_IRQChannelCmd = ENABLE;
-    NVIC_Init(&nvic);
-
-    TIM_Cmd(TIM2, ENABLE);
+    if (usb_cdc_send((const uint8_t *)line, (uint16_t)len) != 0)
+        ++bridge_stats.usb_failures;
 }

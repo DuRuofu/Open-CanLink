@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 import json
 
-from PySide6.QtCore import Qt, Signal, QSettings
+from PySide6.QtCore import Qt, Signal, QSettings, QTimer
 
 from core.can_protocol import build_set_filter
 
@@ -22,6 +22,10 @@ class FilterTab(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.applied = None
+        self.limit = 4
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(lambda: self.result.setText("确认超时，请重连后重试"))
         self._setup_ui()
         self._load()
 
@@ -77,6 +81,8 @@ class FilterTab(QWidget):
         self.btn_clear_all.clicked.connect(self._clear_all)
         bar.addWidget(self.btn_clear_all)
         bar.addStretch()
+        self.result = QLabel()
+        bar.addWidget(self.result)
         self.btn_apply = QPushButton("应用到设备")
         self.btn_apply.clicked.connect(self._apply)
         bar.addWidget(self.btn_apply)
@@ -94,6 +100,9 @@ class FilterTab(QWidget):
 
         ext = self.radio_fext.isChecked()
         row = self.table.rowCount()
+        if row >= self.limit or min(fid, mask) < 0 or max(fid, mask) > (0x1fffffff if ext else 0x7ff):
+            self.result.setText(f"请检查范围，最多 {self.limit} 条")
+            return
         self.table.insertRow(row)
         self._cell(row, 0, f"0x{fid:X}")
         self._cell(row, 1, f"0x{mask:X}")
@@ -113,8 +122,22 @@ class FilterTab(QWidget):
             mask = self._parse(self.table.item(row, 1).text())
             ext = self.table.item(row, 2).text() == "EXT"
             filters.append({"id": fid, "mask": mask, "ext": ext})
-        if filters:
-            self.send_requested.emit(build_set_filter(filters))
+        if len(filters) > self.limit or (not filters and self.limit == 1):
+            self.result.setText("该设备仅支持一条规则" if self.limit == 1 else "最多 4 条规则")
+            return
+        self.result.setText("等待确认")
+        self.setEnabled(False)
+        self.pending = filters
+        self.timer.start(800)
+        self.send_requested.emit(build_set_filter(filters))
+
+    def on_response(self, msg):
+        if msg.cmd == "set_filter" and self.timer.isActive():
+            self.timer.stop()
+            if msg.status == "ok":
+                self.applied = self.pending
+            self.setEnabled(True)
+            self.result.setText("已确认" if msg.status == "ok" else "应用失败")
 
     def _parse(self, text: str) -> int:
         t = text.strip()
@@ -127,7 +150,12 @@ class FilterTab(QWidget):
         item.setTextAlignment(align)
         self.table.setItem(row, col, item)
 
-    def set_connected(self, connected: bool):
+    def set_connected(self, connected: bool, limit=4):
+        self.timer.stop()
+        self.applied = None
+        self.limit = limit
+        self.result.clear()
+        self.setEnabled(True)
         self.btn_add_filter.setEnabled(connected)
         self.btn_apply.setEnabled(connected)
 
@@ -136,6 +164,7 @@ class FilterTab(QWidget):
         self._save()
 
     def _save(self):
+        self.result.setText("未应用")
         s = QSettings("open-can-link", "Filters")
         items = []
         for r in range(self.table.rowCount()):

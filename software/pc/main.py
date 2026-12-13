@@ -1,5 +1,5 @@
 """open-can-link PC 上位机"""
-import sys, os, serial.tools.list_ports
+import sys, os
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
 
@@ -9,7 +9,12 @@ from ui.main_window import MainWindow
 
 
 def main():
+    if sys.argv[1:] == ["--check-firmware"]:
+        from core.firmware import BUNDLED, versions
+        versions(BUNDLED.read_bytes())
+        return
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setApplicationName("open-can-link")
 
     logo_path = os.path.join(os.path.dirname(__file__), "logo.png")
@@ -23,8 +28,7 @@ def main():
     window.show()
 
     # 自动扫描 + 恢复上次配置
-    ports = [p.device for p in serial.tools.list_ports.comports()]
-    window.serial_panel.set_port_list(ports)
+    window.refresh_ports()
     window.serial_panel.restore_settings()
 
     serial_manager.connected.connect(lambda: window.serial_panel.save_settings())

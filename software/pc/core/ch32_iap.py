@@ -1,0 +1,130 @@
+"""CH32V203C8 bridge USB IAP client shared by CLI and Qt."""
+import argparse
+import json
+import time
+import zlib
+from pathlib import Path
+
+import serial
+from serial.tools.list_ports import comports
+
+if __package__:
+    from .firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
+else:
+    from firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
+
+
+def packets(package):
+    app = validate(package)
+    for at in range(0, len(app), CHUNK):
+        part = app[at:at + CHUNK]
+        body = WORD.pack(at) + (package[:HEADER.size] if not at else b"") + part
+        frame = body + WORD.pack(zlib.crc32(body))
+        yield at + len(part), b"!" + frame.hex().encode() + b"\n"
+
+
+def find_port(device=None, location=None):
+    matches = [p for p in comports() if (p.vid, p.pid) == (0x1A86, 0xFE0C)
+               and (not device or p.device == device)
+               and (not location or p.location == location)]
+    if len(matches) != 1:
+        raise RuntimeError("未找到唯一的 CH32 USB-CAN，请检查所选串口和 USB 连接")
+    return matches[0]
+
+
+def query(port, command):
+    port.write(b'{"cmd":"' + command.encode() + b'"}\n')
+    end = time.monotonic() + 2
+    while time.monotonic() < end:
+        try:
+            msg = json.loads(port.readline())
+        except (ValueError, UnicodeError):
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if command == "get_info" and msg.get("type") == "info":
+            return msg
+        if msg.get("cmd") == command and msg.get("status") == "ok":
+            return msg
+    raise RuntimeError(f"{command} 未收到确认，请检查固件和串口占用")
+
+
+def identify(port):
+    info = query(port, "get_info")
+    if info.get("firmware") == "ocl-v203-iap" and info.get("version") == "1":
+        return "boot", info
+    if info.get("firmware") == "open-can-link" and info.get("hw") == "CH32V203+TJA1051T":
+        return "app", info
+    raise RuntimeError(f"设备不匹配 {info}")
+
+
+def connect(target, expected=None):
+    if expected:
+        time.sleep(1)
+    end = time.monotonic() + 12
+    while True:
+        try:
+            current = find_port(None if target.location else target.device, target.location)
+            port = serial.Serial(current.device, 115200, timeout=.3, write_timeout=2, exclusive=True)
+            try:
+                mode, info = identify(port)
+                if expected and mode != expected:
+                    raise RuntimeError(f"设备未切换到 {expected} 模式")
+                return port, mode, info
+            except Exception:
+                port.close()
+                raise
+        except (OSError, RuntimeError):
+            if not expected or time.monotonic() >= end:
+                raise
+            time.sleep(.25)
+
+
+def upgrade(filename, device=None, progress=lambda percent, message: None):
+    package = Path(filename).read_bytes()
+    size = len(validate(package))
+    expected = None
+    if Path(filename).resolve() == BUNDLED.resolve() or b" PCB v" in package:
+        expected = versions(package)
+        if expected[1] != "1.0":
+            raise ValueError("升级包 PCB 版本不匹配")
+    target = find_port(device)
+    progress(0, "检查设备")
+    port, mode, current = connect(target)
+    if mode == "app":
+        with port:
+            if current.get("hw_version") and current["hw_version"] != "1.0":
+                raise ValueError("设备 PCB 版本不匹配，未写入")
+            progress(1, "切换到升级模式")
+            query(port, "enter_iap")
+        port, _, _ = connect(target, "boot")
+    with port:
+        port.timeout = 3
+        for sent, frame in packets(package):
+            port.write(frame)
+            if port.readline() != b"OK\n":
+                raise RuntimeError(f"写入失败，已尝试 {sent} 字节，请重新升级")
+            progress(2 + sent * 94 // size, f"写入 {sent} / {size} 字节")
+        progress(97, "校验 Flash")
+        port.write(b"commit\n")
+        if port.readline() != b"DONE\n":
+            raise RuntimeError("未收到校验成功确认，请检查设备并重新升级")
+    progress(99, "等待应用重新连接")
+    port, _, info = connect(target, "app")
+    port.close()
+    if expected and (info.get("version"), info.get("hw_version")) != expected:
+        raise RuntimeError("设备重启后报告的固件或 PCB 版本与升级包不符")
+    progress(100, f"升级成功，固件 v{info['version']}")
+    return info
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package")
+    parser.add_argument("--port")
+    args = parser.parse_args()
+    try:
+        print(upgrade(args.package, args.port,
+                      lambda n, msg: print(f"{n:3}% {msg}", flush=True)))
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.exit(1, f"{error}\n")

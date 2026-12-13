@@ -53,7 +53,7 @@ void EP3_IN_Callback(void)
 }
 
 /*
- * usb_cdc_send — non-blocking send to USB CDC host.
+ * usb_cdc_send — bounded send to USB CDC host.
  *
  * Splits data into 64-byte chunks (max full-speed packet).
  * Returns 0 on success, -1 if endpoint is busy.
@@ -65,12 +65,14 @@ int usb_cdc_send(const uint8_t *data, uint16_t len)
     uint16_t remain = len;
     const uint8_t *ptr = data;
 
-    while (remain > 0) {
+    extern volatile uint32_t g_sys_tick_ms;
+    do {
         uint16_t chunk = (remain > DEF_USBD_MAX_PACK_SIZE)
                          ? DEF_USBD_MAX_PACK_SIZE : remain;
 
-        if (USBD_Endp3_Busy) {
-            return -1;  /* endpoint still transmitting previous packet */
+        uint32_t start = g_sys_tick_ms;
+        while (USBD_Endp3_Busy) {
+            if (g_sys_tick_ms - start >= 20) return -1;
         }
 
         USBD_Endp3_Busy = 1;
@@ -80,7 +82,8 @@ int usb_cdc_send(const uint8_t *data, uint16_t len)
 
         ptr += chunk;
         remain -= chunk;
-    }
+        if (chunk < DEF_USBD_MAX_PACK_SIZE) break;
+    } while (1); /* terminate exact multiples with a zero-length packet */
 
     return 0;
 }

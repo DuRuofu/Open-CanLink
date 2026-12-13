@@ -538,7 +538,7 @@ static void SetSysClockTo96_HSE(void)
   {
     HSEStatus = RCC->CTLR & RCC_HSERDY;
     StartUpCounter++;
-  } while((HSEStatus == 0) && (StartUpCounter != HSE_STARTUP_TIMEOUT));
+  } while((HSEStatus == 0) && (StartUpCounter != 0xF000u));
 
   if ((RCC->CTLR & RCC_HSERDY) != RESET)
   {
@@ -583,13 +583,16 @@ static void SetSysClockTo96_HSE(void)
   }
   else
   {
-        /*
-         * If HSE fails to start-up, the application will have wrong clock
-     * configuration. User can add here some code to deal with this error
-         */
+    /* Keep the USB console and SWD usable even if X1 fails to start. */
+    EXTEN->EXTEN_CTR |= EXTEN_PLL_HSI_PRE;
+    RCC->CFGR0 = (RCC->CFGR0 & ~(RCC_PLLSRC | RCC_PLLXTPRE | RCC_PLLMULL))
+                 | RCC_PPRE1_DIV2 | RCC_PLLMULL12;
+    RCC->CTLR |= RCC_PLLON;
+    while (!(RCC->CTLR & RCC_PLLRDY)) { }
+    RCC->CFGR0 = (RCC->CFGR0 & ~RCC_SW) | RCC_SW_PLL;
+    while ((RCC->CFGR0 & RCC_SWS) != 0x08) { }
   }
 }
-
 
 #elif defined SYSCLK_FREQ_120MHz_HSE
 

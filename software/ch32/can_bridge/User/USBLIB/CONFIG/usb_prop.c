@@ -120,12 +120,16 @@ void USBD_init(void)
     bDeviceState = UNCONNECTED;
 
     USB_Port_Set(DISABLE, DISABLE);
-    Delay_Ms(20);
+    Delay_Ms(700);
     USB_Port_Set(ENABLE, ENABLE);
 }
 
+#include "command_handler.h"
 void USBD_Reset(void)
 {
+#ifdef IAP_APP
+    periodic_revoke();
+#endif
     pInformation->Current_Configuration = 0;
     pInformation->Current_Feature = USBD_ConfigDescriptor[7];
     pInformation->Current_Interface = 0;
@@ -184,7 +188,7 @@ uint8_t *USBD_GetConfigDescriptor(uint16_t Length)
 uint8_t *USBD_GetStringDescriptor(uint16_t Length)
 {
     uint8_t wValue0 = pInformation->USBwValue0;
-    if (wValue0 > 4) return NULL;
+    if (wValue0 >= 4) return NULL;
     return Standard_GetDescriptorData(Length, &String_Descriptor[wValue0]);
 }
 

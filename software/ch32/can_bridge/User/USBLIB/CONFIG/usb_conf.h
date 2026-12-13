@@ -14,7 +14,7 @@
 #define __USB_CONF_H
 
 
-#define EP_NUM                          (15)
+#define EP_NUM                          (4)
 
 /* Buffer Description Table */
 /* buffer table base address */

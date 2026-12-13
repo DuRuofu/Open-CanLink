@@ -17,6 +17,7 @@ class QuickCmdTab(QWidget):
     def __init__(self):
         super().__init__()
         self._cmd_count = 0
+        self._running = False
         self._setup_ui()
         self._load()
 
@@ -67,6 +68,7 @@ class QuickCmdTab(QWidget):
         self.table.setCellWidget(row, 3, remark_edit)
         # Send button
         btn = QPushButton("▶")
+        btn.setEnabled(self._running)
         btn.clicked.connect(lambda: self.send_requested.emit(json_str))
         self.table.setCellWidget(row, 4, btn)
         # Store JSON
@@ -87,7 +89,9 @@ class QuickCmdTab(QWidget):
         self.table.setItem(row, col, item)
 
     def set_connected(self, connected: bool):
-        self.btn_del.setEnabled(connected)
+        self._running = connected
+        for row in range(self.table.rowCount()):
+            self.table.cellWidget(row, 4).setEnabled(connected)
 
     # ── Persistence ──────────────────────────────────────
 
