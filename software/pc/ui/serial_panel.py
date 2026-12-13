@@ -13,6 +13,7 @@ class SerialPanel(QWidget):
 
     def __init__(self):
         super().__init__()
+        self._preferred = ""
         self._setup_ui()
 
     def _setup_ui(self):
@@ -79,15 +80,18 @@ class SerialPanel(QWidget):
         return self.combo_ports.currentData() or ""
 
     def select_port(self, device):
+        self._preferred = device
         self.combo_ports.setCurrentIndex(self.combo_ports.findData(device))
 
     def _port_changed(self):
+        if self.get_port():
+            self._preferred = self.get_port()
         self.show_info()
         self.combo_ports.setToolTip(self.get_port())
         self.btn_connect.setEnabled(bool(self.get_port()))
 
     def set_port_list(self, ports):
-        current = self.get_port()
+        current = self._preferred
         combo = self.combo_ports
         combo.clear()
         for port in ports:
@@ -113,5 +117,5 @@ class SerialPanel(QWidget):
 
     def restore_settings(self):
         device = QSettings("open-can-link", "SerialPort").value("port", "")
-        if device and self.combo_ports.findData(device) >= 0:
+        if device:
             self.select_port(device)

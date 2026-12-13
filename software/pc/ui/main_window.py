@@ -1,7 +1,7 @@
 """Main Window - 主窗口，左右分割布局"""
 import json
 from PySide6.QtWidgets import (
-    QApplication, QMenu, QPushButton, QLabel, QFrame, QTableView, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy, QFileDialog, QMessageBox
+    QApplication, QMenu, QPushButton, QLabel, QFrame, QTableView, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy, QFileDialog, QMessageBox, QScrollArea
 )
 from PySide6.QtCore import Qt, QSettings, QTimer
 from PySide6.QtGui import QActionGroup
@@ -59,10 +59,21 @@ class MainWindow(QWidget):
 
     def _setup_ui(self):
         self.setWindowTitle(f"Open-CanLink v{APP_VERSION}  ·  CAN 调试助手")
-        self.resize(1190, 730)
+        available = self.screen().availableGeometry()
+        self.resize(min(1190, available.width() - 24), min(730, available.height() - 48))
         self.setObjectName("workspace")
 
-        main_layout = QVBoxLayout(self)
+        # Keep controls reachable on small, high-DPI work areas.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        content = QWidget()
+        content.setObjectName("workspace")
+        scroll.setWidget(content)
+        main_layout = QVBoxLayout(content)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
         mast = QFrame()
@@ -197,6 +208,7 @@ class MainWindow(QWidget):
         self.can_tab.frame_received.connect(self.canopen_tab.receive)
         self.can_tab.bus_active.connect(self.canopen_tab.set_live)
         self.can_tab.frame_received.connect(self.waveform_tab.receive)
+        self.waveform_tab.replay_changed.connect(self.can_tab.set_replay)
         self.can_tab.bus_active.connect(self.waveform_tab.set_live)
         self.analysis_tab.view.doubleClicked.connect(self._plot_byte)
         self.can_tab.frame_received.connect(self.analysis_tab.receive)
@@ -229,7 +241,7 @@ class MainWindow(QWidget):
         if not device or self._iap is not None:
             return
         try:
-            find_port(device)
+            location = find_port(device).location
         except RuntimeError as exc:
             QMessageBox.warning(self, "CH32 固件升级", str(exc))
             return
@@ -261,17 +273,17 @@ class MainWindow(QWidget):
         else:
             return
         if self._serial_manager.active:
-            self._pending_upgrade = (filename, device)
+            self._pending_upgrade = (filename, device, location)
             self._disconnect()
             return
-        self._start_upgrade(filename, device)
+        self._start_upgrade(filename, device, location)
 
-    def _start_upgrade(self, filename, device):
+    def _start_upgrade(self, filename, device, location):
         panel = self.serial_panel
         panel.setEnabled(False)
         self._status("正在升级")
         panel.iap_progress.show()
-        self._iap = IapWorker(filename, device, self)
+        self._iap = IapWorker(filename, device, self, location)
         self._iap.progress.connect(self._upgrade_progress)
         self._iap.finished.connect(self._upgrade_finished)
         self._iap.start()

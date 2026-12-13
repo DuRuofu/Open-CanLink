@@ -1,6 +1,7 @@
 """CH32V203C8 bridge USB IAP client shared by CLI and Qt."""
 import argparse
 import json
+import sys
 import time
 import zlib
 from pathlib import Path
@@ -82,7 +83,7 @@ def connect(target, expected=None):
             time.sleep(.25)
 
 
-def upgrade(filename, device=None, progress=lambda percent, message: None):
+def upgrade(filename, device=None, progress=lambda percent, message: None, *, location=None):
     package = Path(filename).read_bytes()
     size = len(validate(package))
     expected = None
@@ -90,7 +91,12 @@ def upgrade(filename, device=None, progress=lambda percent, message: None):
         expected = versions(package)
         if expected[1] != "1.0":
             raise ValueError("升级包 PCB 版本不匹配")
-    target = find_port(device)
+    target = find_port(device, location)
+    if sys.platform == "win32":
+        # Identical boards have no serial number. A COM name can be reused.
+        if not target.location:
+            raise RuntimeError("无法确认 USB 物理位置，已取消升级")
+        find_port(location=target.location)
     progress(0, "检查设备")
     port, mode, current = connect(target)
     if mode == "app":
@@ -113,11 +119,12 @@ def upgrade(filename, device=None, progress=lambda percent, message: None):
             raise RuntimeError("未收到校验成功确认，请检查设备并重新升级")
     progress(99, "等待应用重新连接")
     port, _, info = connect(target, "app")
+    device = port.port
     port.close()
     if expected and (info.get("version"), info.get("hw_version")) != expected:
         raise RuntimeError("设备重启后报告的固件或 PCB 版本与升级包不符")
     progress(100, f"升级成功，固件 v{info['version']}")
-    return info
+    return dict(info, device=device)
 
 
 if __name__ == "__main__":

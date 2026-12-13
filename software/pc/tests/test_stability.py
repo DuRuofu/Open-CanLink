@@ -195,6 +195,39 @@ class StabilityTests(unittest.TestCase):
         self.assertEqual(tab.edit_data.text(), "")
         self.assertEqual(tab._parse_data(0), [])
 
+    def test_filter_limit_and_clear(self):
+        with patch.object(FilterTab, "_save"):
+            tab = FilterTab()
+            tab.set_connected(True, 4, True)
+            tab._clear_all()
+            tab.edit_fmask.setText("0x7ff")
+            for i in range(5):
+                tab.edit_fid.setText(str(i))
+                tab._add_filter()
+            self.assertEqual(tab.table.rowCount(), 4)
+            tab._apply()
+            tab.on_response(CommandResponse("set_filter", "ok", rid=tab.pending_rid))
+            self.assertEqual([f["id"] for f in tab.applied], list(range(4)))
+            tab._clear_all()
+            tab._apply()
+            tab.on_response(CommandResponse("set_filter", "ok", rid=tab.pending_rid))
+            self.assertEqual(tab.applied, [])
+
+    def test_csv_snapshot(self):
+        import csv
+        tab = CanTab()
+        tab._add_frame(CanFrame(291, False, 0, []))
+        tab._add_frame(CanFrame(291, True, 2, [1, 255]))
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "中文 快照.csv"
+            with patch("PySide6.QtWidgets.QFileDialog.getSaveFileName", return_value=(str(out), "")):
+                tab._save_csv()
+            self.assertNotIn(b"\r\r\n", out.read_bytes())
+            with out.open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual([(r["Type"], r["DLC"], r["Data"]) for r in rows],
+                             [("STD", "0", "--"), ("EXT", "2", "01 FF")])
+
     def test_live_recording_parity(self):
         with tempfile.TemporaryDirectory() as folder:
             capture = Capture(Path(folder) / "test.sqlite", {})
@@ -210,3 +243,64 @@ class StabilityTests(unittest.TestCase):
             finally:
                 capture.close()
             self.assertEqual((capture.frames, capture.malformed), (2, 5))
+
+    def test_replay_disables_manual_and_periodic_tx(self):
+        w = MainWindow(SerialManager(), LogManager())
+        self.addCleanup(w.close)
+        t = w.can_tab
+        t.set_connected(True)
+        t.supported = True
+        t._set_running(True)
+        q = w.quick_cmd_tab
+        with patch("ui.tabs.quick_cmd_tab.QSettings") as store:
+            q.add_from_can_tab(42, False, 1, [1])
+            row = q.table.rowCount() - 1
+            q.table.cellWidget(row, 3).setText("中文备注")
+            saved = store.return_value.setValue.call_args.args[1]
+            store.return_value.value.return_value = saved
+            restored = type(q)()
+            self.addCleanup(restored.close)
+            self.assertEqual(restored.table.cellWidget(row, 3).text(), "中文备注")
+            restored.table.selectRow(row)
+            restored._del_cmd()
+            self.assertEqual(restored.table.rowCount(), row)
+        with patch.object(w._serial_manager, "send") as send:
+            q.table.cellWidget(row, 4).click()
+            send.assert_called_once()
+            send.reset_mock()
+            w.waveform_tab.replay_changed.emit(True)
+            q.table.cellWidget(row, 4).click()
+            t.btn_send.click()
+            send.assert_not_called()
+            self.assertFalse(t.periodic.ready)
+            w.waveform_tab.replay_changed.emit(False)
+            self.assertTrue(t.can_transmit)
+            t.periodic.active.add((42, False))
+            w.waveform_tab.replay_changed.emit(True)
+            self.assertFalse(t.can_transmit)
+            self.assertEqual(json.loads(send.call_args.args[0])["cmd"], "can_stop")
+
+    def test_serial_timeout_and_read_failure(self):
+        import serial
+        for write in (True, False):
+            m = SerialManager()
+            errors = []
+            m.error_occurred.connect(errors.append)
+            class Broken(Port):
+                @property
+                def in_waiting(self):
+                    if not write:
+                        raise OSError("ClearCommError")
+                    return 0
+
+                def write(self, data):
+                    raise serial.SerialTimeoutException("Write timeout")
+            p = Broken()
+            with patch("serial.Serial", return_value=p):
+                m.connect("COM12", 115200)
+                self.pump(lambda: m.is_connected)
+                if write:
+                    self.assertTrue(m.send('{"cmd":"get_info"}\n'))
+                self.pump(lambda: not m.active)
+            self.assertFalse(p.is_open)
+            self.assertIn("Write timeout" if write else "ClearCommError", errors[0])

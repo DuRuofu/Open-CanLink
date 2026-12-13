@@ -81,6 +81,15 @@ class DesktopTests(unittest.TestCase):
         panel.set_port_list([first])
         self.assertFalse(panel.btn_connect.isEnabled())
         self.assertEqual(panel.get_port(), "")
+        panel.set_port_list([first])
+        self.assertEqual(panel.get_port(), "")
+        panel.set_port_list([first, second])
+        self.assertEqual(panel.get_port(), second.device)
+        with patch("ui.serial_panel.QSettings") as settings:
+            settings.return_value.value.return_value = "COM10"
+            panel.restore_settings()
+            self.assertEqual(panel.get_port(), "")
+            self.assertFalse(panel.btn_connect.isEnabled())
         window._iap = Mock(device=second.device, error=None, result=None)
         with patch("serial.tools.list_ports.comports", return_value=[first, second]):
             window._upgrade_finished()
@@ -119,3 +128,39 @@ class DesktopTests(unittest.TestCase):
         w._on_serial_disconnected()
         self.assertTrue(all(v.text() == "—" for v in panel.values))
         w.close()
+
+    def test_small_workspace(self):
+        from PySide6.QtWidgets import QScrollArea
+        w = MainWindow(SerialManager(), LogManager())
+        self.addCleanup(w.close)
+        w.resize(660, 310)
+        w.show()
+        self.app.processEvents()
+        area = w.findChild(QScrollArea)
+        self.assertEqual((w.width(), w.height()), (660, 310))
+        for bar in (area.horizontalScrollBar(), area.verticalScrollBar()):
+            self.assertGreater(bar.maximum(), 0)
+        w.resize(1366, 768)
+        self.app.processEvents()
+        self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(area.verticalScrollBar().maximum(), 0)
+
+    def test_windows_iap_identity(self):
+        from core import ch32_iap as iap
+        def port(name, location):
+            return SimpleNamespace(device=name, location=location, vid=0x1a86, pid=0xfe0c)
+
+        target = port("COM7", "1-3.1")
+        with patch.object(iap.sys, "platform", "win32"), patch.object(iap, "comports") as ports, \
+                patch.object(iap.serial, "Serial") as serial, patch.object(iap.time, "sleep"):
+            for devices in ([port("COM7", None)], [target, port("COM10", target.location)]):
+                ports.return_value = devices
+                with self.assertRaises(RuntimeError):
+                    iap.upgrade(BUNDLED, "COM7")
+            ports.return_value = [port("COM7", "1-3.3"), port("COM12", target.location)]
+            with self.assertRaises(RuntimeError):
+                iap.upgrade(BUNDLED, "COM7", location=target.location)
+            serial.assert_not_called()
+            with patch.object(iap, "identify", return_value=("boot", {})):
+                iap.connect(target, "boot")
+            self.assertEqual(serial.call_args.args[0], "COM12")

@@ -7,14 +7,16 @@ from core.ch32_iap import upgrade
 class IapWorker(QThread):
     progress = Signal(int, str)
 
-    def __init__(self, filename, device, parent):
+    def __init__(self, filename, device, parent, location):
         super().__init__(parent)
         self.filename = filename
         self.device = device
+        self.location = location
         self.error = self.result = None
 
     def run(self):
         try:
-            self.result = upgrade(self.filename, self.device, self.progress.emit)
+            self.result = upgrade(self.filename, self.device, self.progress.emit, location=self.location)
+            self.device = self.result["device"]
         except Exception as exc:
             self.error = str(exc)

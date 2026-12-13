@@ -45,6 +45,7 @@ class CanTab(QWidget):
         self._line_buffer = LineBuffer()
         self._is_connected = False
         self.running = False
+        self.replaying = False
         self.listen_supported = False
         self.supported = False
         self.phase = ""
@@ -334,15 +335,28 @@ class CanTab(QWidget):
 
     @property
     def can_transmit(self):
-        return self.running and self.combo_mode.currentIndex() == 0
+        return self.running and not self.replaying and self.combo_mode.currentIndex() == 0
+
+    def set_replay(self, active):
+        if active == self.replaying:
+            return
+        self.replaying = active
+        if active and (self.periodic.active or self.periodic.pending or self.periodic.unknown and self.periodic.ready):
+            # A pending start may already have reached the board.
+            self.stop_bus()
+        else:
+            self._update_transmit()
 
     def _set_running(self, running):
         self.running = running
         self.bus_active.emit(running)
+        self._update_transmit()
+        self._bus_controls()
+
+    def _update_transmit(self):
         self.btn_send.setEnabled(self.can_transmit)
         self.running_changed.emit(self.can_transmit)
         self.periodic.reset(self.can_transmit and self.supported)
-        self._bus_controls()
 
     def _bus_controls(self):
         self.btn_set_bitrate.setEnabled(self._is_connected and self.phase in ("", "unknown"))
@@ -715,6 +729,8 @@ class CanTab(QWidget):
         note = p.error
         if self._is_connected and not self.supported:
             note = "固件未提供周期保护"
+        elif self.replaying:
+            note = "离线回放期间禁止发送"
         elif self.running and not self.can_transmit:
             note = "只听模式禁止发送"
         elif not p.ready:

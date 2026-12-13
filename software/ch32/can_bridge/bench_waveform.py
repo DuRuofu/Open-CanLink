@@ -67,10 +67,14 @@ def run(peer, receiver, path):
         wait_until(lambda: window.recording.capture is None)
         wave.speed.setCurrentIndex(4)
         wave.replay(path)
+        assert not tab.can_transmit and not tab.btn_send.isEnabled()
+        tab.btn_send.click()
         wait_until(lambda: wave.finished, 10)
         assert not wave.reader.error, wave.reader.error
         assert live == [list(s.points) for s in wave.scope.series]
         assert read(peer, .1) is None
+        wave.exit_replay()
+        assert tab.can_transmit
         print("PASS: live values and SQLite replay match, no replay frames on CAN")
     finally:
         window.close()

@@ -7,7 +7,7 @@ from pathlib import Path
 import queue
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
@@ -233,6 +233,8 @@ class Reader(QThread):
 
 
 class WaveformTab(QWidget):
+    replay_changed = Signal(bool)
+
     def __init__(self):
         super().__init__()
         self.channels = []
@@ -426,6 +428,7 @@ class WaveformTab(QWidget):
     def replay(self, path):
         self.shutdown()
         self.reader = Reader(path)
+        self.replay_changed.emit(True)
         self.position = 0
         self.finished = False
         self.exit_button.show()
@@ -439,6 +442,7 @@ class WaveformTab(QWidget):
 
     def exit_replay(self):
         self.shutdown()
+        self.replay_changed.emit(False)
         self.finished = False
         self.speed.hide()
         self.exit_button.hide()

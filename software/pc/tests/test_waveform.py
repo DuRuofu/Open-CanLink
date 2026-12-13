@@ -112,7 +112,9 @@ class ViewerTests(unittest.TestCase):
             c.close()
             before = path.read_bytes()
             self.assertEqual(len(list(playback(path))), 1)
-            for _ in range(2):
+            for speed in (.25, .5, 1, 2, 4):
+                t.speed.setCurrentIndex(t.speed.findData(speed))
+                self.assertEqual(t.speed.currentData(), speed)
                 t.replay(path)
                 self.assertTrue(t.pause.isEnabled())
                 t.receive(rx(300,3))
