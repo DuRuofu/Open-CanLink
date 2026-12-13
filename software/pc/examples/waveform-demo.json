@@ -1,0 +1,5 @@
+[
+  {"name":"目标转速","cid":385,"start":0,"width":16,"signed":true,"scale":0.1,"unit":"rpm"},
+  {"name":"实测转速","cid":385,"start":16,"width":16,"signed":true,"scale":0.1,"unit":"rpm"},
+  {"name":"电流","cid":385,"start":32,"width":16,"order":"big","scale":0.01,"offset":-10,"unit":"A"}
+]

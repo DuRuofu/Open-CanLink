@@ -9,7 +9,7 @@ from core.firmware import BUNDLED, versions
 versions(BUNDLED.read_bytes())
 name = "Open-CanLink"
 mac = sys.platform == "darwin"
-a = Analysis(["main.py"], datas=[("pyproject.toml", "."), ("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware")])
+a = Analysis(["main.py"], datas=[("examples/waveform-demo.json", "examples"), ("pyproject.toml", "."), ("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware")])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [] if mac else a.binaries, [] if mac else a.datas,
           exclude_binaries=mac, name=name, console=False, upx=False,

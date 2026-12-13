@@ -16,6 +16,7 @@ from bench import cmd
 from core.ch32_iap import connect, find_port
 from core.log_manager import LogManager
 from core.recording import export_csv
+from core.waveform import Channel
 from core.serial_manager import SerialManager
 from ui.main_window import MainWindow
 
@@ -53,6 +54,9 @@ def run(peer, target, folder, rate):
         analysis = window.analysis_tab
         window.tab_widget.setCurrentWidget(analysis)
         assert analysis.live and analysis.stats.bitrate == rate
+        wave = window.waveform_tab
+        wave.configure([Channel(str(i), 0x321, i * 16, 16) for i in range(4)])
+        wave.window.setCurrentIndex(3)
         window.recording.start(path, "isolated pair, nominal 1 ms")
         wait(.15)
         cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
@@ -62,12 +66,12 @@ def run(peer, target, folder, rate):
             if i == 20:
                 tab.btn_pause.click()
                 tab.btn_clear_mon.click()
-                window.tab_widget.bar.setCurrentIndex(1)
+                window.tab_widget.setCurrentWidget(wave)
             if i == 45:
                 assert tab.table.rowCount() == 0
-                window.tab_widget.setCurrentWidget(analysis)
                 tab.btn_pause.click()
             wait(.05)
+        window.tab_widget.setCurrentWidget(analysis)
         fps, load = analysis.stats.window(time.monotonic())
         assert 900 < fps < 1100 and 10 < load < 28, (fps, load)
         cmd(peer, "periodic_stop_all", rid=86)
@@ -90,6 +94,10 @@ def run(peer, target, folder, rate):
             print("analysis", fps, "fps", round(load, 2), "%", stream.metrics(), flush=True)
             assert stream.count == len(rows) == summary["frames"] > 2000
             assert stream.samples == stream.count - 1
+            for channel, value in zip(wave.scope.series, (256, 770, 1284, 1798)):
+                assert len(channel.points) == len(rows)
+                assert all(point[1] == value for point in channel.points)
+            print("PASS: four waveform channels", len(rows), "samples each", flush=True)
             assert abs(stream.mean - (rows[-1][0] - rows[0][0]) / stream.samples) < .001
             assert len(rows) == stats[-1]["rx_seq"] - stats[0]["rx_seq"]
             assert not any(summary[k] for k in ("gaps", "duplicates", "malformed", "dropped", "resets"))

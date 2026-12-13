@@ -76,3 +76,11 @@ PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_numbered.py /dev/cu.usbmodem
 ```sh
 PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_canopen.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
 ```
+
+## 上位机 v0.8.0 波形回归
+
+仅对独立互连的两块 CH32 v0.6.1 执行。脚本会清空过滤并启用 500 kbit/s 正常模式。第一块发出 300 帧模拟信号，第二块通过实际 Qt 界面解码、冻结、恢复并记录到临时 SQLite 文件。回放后核对各路时间、数值和顺序，检查对端未收到回放报文，退出时停止 CAN。bench_capture.py 另覆盖四路曲线与高频录制。
+
+```sh
+PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_waveform.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
+```

@@ -16,6 +16,7 @@ from .serial_panel import SerialPanel
 from .log_panel import LogPanel
 from .tab_widget import TabWidget
 from .tabs.can_tab import CanTab, BITRATE_VALUES
+from .tabs.waveform_tab import WaveformTab
 from .tabs.analysis_tab import AnalysisTab
 from .tabs.canopen_tab import CanOpenTab
 from .tabs.quick_cmd_tab import QuickCmdTab
@@ -46,6 +47,7 @@ class MainWindow(QWidget):
             self._disconnect()
         else:
             self._serial_manager.disconnect()
+        self.waveform_tab.shutdown()
         self.recording.shutdown()
         time.sleep(0.05)
         event.accept()
@@ -128,6 +130,8 @@ class MainWindow(QWidget):
         self.tab_widget.add_tab(self.canopen_tab, "CANopen")
         self.analysis_tab = AnalysisTab()
         self.tab_widget.add_tab(self.analysis_tab, "总线分析")
+        self.waveform_tab = WaveformTab()
+        self.tab_widget.add_tab(self.waveform_tab, "波形")
 
         splitter.addWidget(left_widget)
         splitter.addWidget(self.tab_widget)
@@ -195,6 +199,9 @@ class MainWindow(QWidget):
 
         self.can_tab.frame_received.connect(self.canopen_tab.receive)
         self.can_tab.bus_active.connect(self.canopen_tab.set_live)
+        self.can_tab.frame_received.connect(self.waveform_tab.receive)
+        self.can_tab.bus_active.connect(self.waveform_tab.set_live)
+        self.analysis_tab.view.doubleClicked.connect(self._plot_byte)
         self.can_tab.frame_received.connect(self.analysis_tab.receive)
         self.can_tab.bus_active.connect(lambda enabled: self.analysis_tab.set_live(
             enabled, BITRATE_VALUES[self.can_tab.combo_bitrate.currentText()]))
@@ -204,6 +211,14 @@ class MainWindow(QWidget):
         self.can_tab.response.connect(self.filter_tab.on_response)
         self.quick_cmd_tab.send_requested.connect(self._quick_send)
         self.filter_tab.send_requested.connect(self.send_data)
+
+    def _plot_byte(self, index):
+        byte = index.column() - 4
+        model = self.analysis_tab.model
+        key = model.keys[index.row()]
+        if 0 <= byte < len(model.streams[key].payload):
+            self.tab_widget.setCurrentWidget(self.waveform_tab)
+            self.waveform_tab.edit(source=(*key[:2], byte))
 
     def refresh_ports(self):
         import serial.tools.list_ports
