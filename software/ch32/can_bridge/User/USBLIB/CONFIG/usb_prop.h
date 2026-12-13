@@ -36,6 +36,10 @@
 
 
 
+#ifdef IAP_APP
+extern volatile uint32_t cdc_session;
+#endif
+
 void USBD_init(void);
 void USBD_Reset(void);
 void USBD_SetConfiguration(void);

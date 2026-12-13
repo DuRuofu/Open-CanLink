@@ -16,6 +16,12 @@
 
 uint8_t Request = 0;
 
+#ifdef IAP_APP
+/* Only the USB ISR advances this counter. Main consumes it at identification. */
+volatile uint32_t cdc_session = 1;
+static uint8_t dtr;
+#endif
+
 extern volatile uint8_t USBD_Endp3_Busy;
 
 /* Local line-coding buffer (replaces Uart.Com_Cfg) */
@@ -129,6 +135,8 @@ void USBD_Reset(void)
 {
 #ifdef IAP_APP
     periodic_revoke();
+    dtr = 0;
+    ++cdc_session;
 #endif
     pInformation->Current_Configuration = 0;
     pInformation->Current_Feature = USBD_ConfigDescriptor[7];
@@ -253,7 +261,13 @@ RESULT USBD_NoData_Setup(uint8_t RequestNo)
     uint32_t Request_No = pInformation->USBbRequest;
     if (Type_Recipient == (CLASS_REQUEST | INTERFACE_RECIPIENT)) {
         if (Request_No == CDC_SET_LINE_CTLSTE || Request_No == CDC_SEND_BREAK) {
-            /* No-op — USB CDC doesn't drive a real UART */
+#ifdef IAP_APP
+            if (Request_No == CDC_SET_LINE_CTLSTE) {
+                uint8_t next = pInformation->USBwValue0 & 1;
+                if (next && !dtr) ++cdc_session;
+                dtr = next;
+            }
+#endif
         } else {
             return USB_UNSUPPORT;
         }

@@ -84,3 +84,11 @@ PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_canopen.py /dev/cu.usbmodem1
 ```sh
 PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_waveform.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
 ```
+
+## v0.6.2 连接闪灯验证
+
+待 CAN 停止后，在本目录运行以下命令。脚本两次打开同一端口，检查首次识别时 PA7 输出白色、恢复蓝色、刷新信息不重复闪灯。端口名按实物替换。电气回读不检测灯珠本身。
+
+```sh
+PYTHONPATH=. ../../pc/.venv/bin/python tests/connection_led.py /dev/cu.usbmodem114101
+```

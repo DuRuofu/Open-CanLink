@@ -46,6 +46,8 @@ const char *bridge_clock;
 uint32_t led_grb;
 static uint32_t test_start;
 static bool testing;
+static uint32_t identified_session, flash_start;
+static bool flashing;
 
 static void update_led(uint32_t now)
 {
@@ -65,8 +67,10 @@ static void update_led(uint32_t now)
     uint32_t step = (now - test_start) / 600;
     if (step >= 3) testing = false;
 
+    if (now - flash_start >= 300) flashing = false;
     if (st.bus_off) led_grb = WS2812_RED;
     else if (!GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_4)) led_grb = 0x101010;
+    else if (flashing) led_grb = 0x282828; /* one white connection pulse */
     else if (testing) led_grb = rgb[step];
     else if (st.state == CAN_STATE_STOPPED) led_grb = WS2812_BLUE;
     else if (active && now - activity_start < 90) led_grb = 0x101010;
@@ -177,7 +181,16 @@ int main(void)
             while (protocol_get_line(line, sizeof(line)) > 0) {
                 parsed_cmd_t cmd;
                 if (protocol_parse(line, &cmd)) {
-                    if (cmd.cmd == CMD_LED_TEST) {
+                    if (cmd.cmd == CMD_GET_INFO) {
+                        uint32_t session = cdc_session;
+                        if (session != identified_session) {
+                            identified_session = session;
+                            testing = false;
+                            flash_start = g_sys_tick_ms;
+                            flashing = true;
+                        }
+                    } else if (cmd.cmd == CMD_LED_TEST) {
+                        flashing = false;
                         test_start = g_sys_tick_ms;
                         testing = true;
                     }
