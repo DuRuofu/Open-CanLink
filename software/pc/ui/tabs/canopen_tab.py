@@ -1,23 +1,30 @@
-"""CANopen observer. No transmit signal or serial handle."""
+"""CANopen observer. Separate explicit object reads from passive monitoring."""
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTabWidget,
 )
 
+from .dictionary_page import DictionaryPage
 from core.canopen_monitor import IDENTITY, Monitor, load_mapping
 
 
 class CanOpenTab(QWidget):
-    def __init__(self):
+    def __init__(self, send):
         super().__init__()
         self.live = False
         self.model = Monitor()
         self.origin = time.monotonic()
-        layout = QVBoxLayout(self)
+        pages = QTabWidget()
+        QVBoxLayout(self).addWidget(pages)
+        monitor = QWidget()
+        pages.addTab(monitor, "总线监视")
+        self.dictionary = DictionaryPage(send)
+        pages.addTab(self.dictionary, "对象字典")
+        layout = QVBoxLayout(monitor)
         top = QHBoxLayout()
         layout.addLayout(top)
         self.summary = QLabel()
@@ -98,6 +105,7 @@ class CanOpenTab(QWidget):
 
     def receive(self, frame):
         if self.live:
+            self.dictionary.receive(frame)
             self.model.feed(frame, time.monotonic() - self.origin)
 
     @staticmethod

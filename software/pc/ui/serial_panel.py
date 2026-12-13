@@ -47,7 +47,7 @@ class SerialPanel(QWidget):
         fields.setContentsMargins(2, 4, 2, 2)
         fields.setVerticalSpacing(8)
         self.values = []
-        for row, text in enumerate(("硬件型号", "PCB 版本", "设备固件", "时钟来源")):
+        for row, text in enumerate(("硬件型号", "PCB 版本", "设备固件")):
             label = QLabel(text)
             label.setObjectName("muted")
             fields.addWidget(label, row, 0)
@@ -60,20 +60,19 @@ class SerialPanel(QWidget):
         self.values[2].setObjectName("metric")
         self.iap_progress = QProgressBar()
         self.iap_progress.hide()
-        fields.addWidget(self.iap_progress, 4, 0, 1, 2)
+        fields.addWidget(self.iap_progress, len(self.values), 0, 1, 2)
         layout.addWidget(card)
 
     def show_info(self, info=None):
         self.info = info
         if not info:
-            for label in self.values[:4]:
+            for label in self.values:
                 label.setText("—")
             return
         boot = info.firmware == "ocl-v203-iap"
         values = ["CH32V203 · IAP" if boot else info.hw,
                   f"V{info.hw_version}" if info.hw_version else "",
-                  ("IAP v" if boot else "v") + info.version if info.version else "",
-                  {"HSI": "HSI · 内部", "HSE": "HSE · 外部"}.get(info.clock, info.clock)]
+                  ("IAP v" if boot else "v") + info.version if info.version else ""]
         for label, value in zip(self.values, values):
             label.setText(value or "未上报")
 

@@ -2,7 +2,7 @@
 import time
 import json
 from PySide6.QtWidgets import (
-    QApplication, QMenu, QPushButton, QLabel, QFrame, QTableWidget, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy, QFileDialog, QMessageBox
+    QApplication, QMenu, QPushButton, QLabel, QFrame, QTableView, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy, QFileDialog, QMessageBox
 )
 from PySide6.QtCore import Qt, QSettings, QEventLoop, QTimer
 from PySide6.QtGui import QActionGroup
@@ -34,9 +34,9 @@ class MainWindow(QWidget):
         self._iap = None
         self._setup_ui()
         self._connect_signals()
-        self.tools_menu.insertAction(self.led_action, self.can_tab.btn_get_info)
-        self.tools_menu.insertAction(self.led_action, self.can_tab.btn_get_status)
-        self.tools_menu.insertSeparator(self.led_action)
+        self.tools_menu.insertAction(self.upgrade_action, self.can_tab.btn_get_info)
+        self.tools_menu.insertAction(self.upgrade_action, self.can_tab.btn_get_status)
+        self.tools_menu.insertSeparator(self.upgrade_action)
         self.recording = CapturePanel(self, serial_manager)
 
     def closeEvent(self, event):
@@ -69,7 +69,7 @@ class MainWindow(QWidget):
         brand.setObjectName("brand")
         header.addWidget(brand)
         self.tab_widget = TabWidget()
-        brand.setFixedWidth(290)
+        brand.setFixedWidth(276)
         header.addWidget(self.tab_widget.bar)
         header.addStretch()
         self.status = QLabel()
@@ -97,8 +97,6 @@ class MainWindow(QWidget):
         menu = QMenu(tools)
         self.tools_menu = menu
         tools.setMenu(menu)
-        self.led_action = menu.addAction("指示灯自检")
-        self.led_action.triggered.connect(self._test_led)
         self.upgrade_action = menu.addAction("CH32 固件升级…")
         menu.aboutToShow.connect(self._tools_opened)
         header.addWidget(tools)
@@ -126,7 +124,7 @@ class MainWindow(QWidget):
         self.tab_widget.add_tab(self.quick_cmd_tab, "快捷指令")
         self.filter_tab = FilterTab()
         self.tab_widget.add_tab(self.filter_tab, "过滤器")
-        self.canopen_tab = CanOpenTab()
+        self.canopen_tab = CanOpenTab(lambda line: self.can_tab.can_transmit and self.send_data(line))
         self.tab_widget.add_tab(self.canopen_tab, "CANopen")
         self.analysis_tab = AnalysisTab()
         self.tab_widget.add_tab(self.analysis_tab, "总线分析")
@@ -137,14 +135,15 @@ class MainWindow(QWidget):
         splitter.addWidget(self.tab_widget)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 4)
-        splitter.setHandleWidth(2)
+        splitter.setHandleWidth(3)
         splitter.setChildrenCollapsible(False)
-        left_layout.setSpacing(4)
-        left_widget.setMinimumWidth(300)
+        left_layout.setSpacing(10)
+        left_widget.setMinimumWidth(312)
         splitter.setSizes([316, 874])
         self.serial_panel.show_info()
-        for table in self.findChildren(QTableWidget):
-            table.setShowGrid(False)
+        for table in self.findChildren(QTableView):
+            table.setShowGrid(True)
+            table.setAlternatingRowColors(True)
             table.verticalHeader().setDefaultSectionSize(32)
         for tab in [self.can_tab, self.quick_cmd_tab, self.filter_tab]:
             tab.set_connected(False)
@@ -165,14 +164,8 @@ class MainWindow(QWidget):
     def _tools_opened(self):
         info = self.serial_panel.info
         allowed = not info or info.firmware == "ocl-v203-iap" or info.hw == "CH32V203+TJA1051T"
-        self.led_action.setEnabled(bool(info and info.hw == "CH32V203+TJA1051T"
-                                        and self._serial_manager.is_connected and not self._iap))
         self.upgrade_action.setEnabled(allowed and not self._iap)
         self.upgrade_action.setText("CH32 固件升级…" if allowed else "CH32 固件升级（设备不匹配）")
-
-    def _test_led(self):
-        if self.send_data('{"cmd":"led_test"}\n'):
-            self._log_manager.info("指示灯自检：红 → 绿 → 蓝，随后恢复状态色（需 v0.3.2 或更新版本）")
 
     def _status(self, text, online=False):
         self.status.setObjectName("online" if online else "offline")
@@ -207,6 +200,7 @@ class MainWindow(QWidget):
             enabled, BITRATE_VALUES[self.can_tab.combo_bitrate.currentText()]))
         self.can_tab.send_requested.connect(self.send_data)
         self.can_tab.add_to_quick_cmd.connect(self.quick_cmd_tab.add_from_can_tab)
+        self.can_tab.running_changed.connect(self.canopen_tab.dictionary.set_transmit)
         self.can_tab.running_changed.connect(self.quick_cmd_tab.set_connected)
         self.can_tab.response.connect(self.filter_tab.on_response)
         self.quick_cmd_tab.send_requested.connect(self._quick_send)

@@ -146,7 +146,6 @@ class AnalysisTab(QWidget):
         self.view = QTableView()
         self.view.verticalHeader().hide()
         self.view.verticalHeader().setDefaultSectionSize(32)
-        self.view.setShowGrid(False)
         self.view.setAlternatingRowColors(True)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)

@@ -50,7 +50,10 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(tab.btn_pause.text(), "继续")
         tab.btn_pause.click()
         w._tools_opened()
-        self.assertFalse(w.led_action.isEnabled())
+        self.assertNotIn("指示灯自检", [a.text() for a in w.tools_menu.actions()])
+        for table in (tab.table, w.analysis_tab.view, w.waveform_tab.table):
+            self.assertTrue(table.showGrid())
+            self.assertTrue(table.alternatingRowColors())
         w.close()
 
     def test_device_info(self):
@@ -63,7 +66,7 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(w.upgrade_action.isEnabled())
         panel.show_info(parse_message('{"type":"info","hw":"CH32V203+TJA1051T",'
                                       '"hw_version":"1.0","version":"0.3.1","clock":"HSI"}'))
-        self.assertEqual([x.text() for x in panel.values][1:], ["V1.0", "v0.3.1", "HSI · 内部"])
+        self.assertEqual([x.text() for x in panel.values][1:], ["V1.0", "v0.3.1"])
         w._tools_opened()
         self.assertTrue(w.upgrade_action.isEnabled())
         panel.show_info(parse_message('{"type":"info","firmware":"ocl-v203-iap","version":"1"}'))

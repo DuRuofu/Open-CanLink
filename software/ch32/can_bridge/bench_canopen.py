@@ -72,6 +72,39 @@ def run(peer, device):
         assert not m.nodes[1].expired and m.nodes[2].expired
         assert read(peer, .1) is None
         print("PASS: timeout, recovery, no application frames from observer")
+
+        page = observer.dictionary
+        page.search.setText("1018:01")
+        for outcome in ("success", "abort", "timeout"):
+            page.read.click()
+            wait(.08)
+            request = read(peer, .3)
+            assert request and request["type"] == "rx" and request["id"] == 0x601, request
+            assert request["data"] == [0x40, 0x18, 0x10, 1, 0, 0, 0, 0]
+            emit(0x582, [0x43, 0x18, 0x10, 1, 1, 0, 0, 0])
+            wait(.05)
+            assert page.pending is not None
+            if outcome == "timeout":
+                wait(1.1)
+                assert "超时" in page.status.text()
+            elif outcome == "abort":
+                emit(0x581, [0x80, 0x18, 0x10, 1, 0, 0, 2, 6])
+                wait(.1)
+                assert "06020000" in page.status.text()
+            else:
+                emit(0x581, [0x43, 0x18, 0x10, 1, 0x34, 0x12, 0, 0])
+                wait(.1)
+                assert page.table.item(page.row, 4).text() == "4660"
+            assert page.pending is None and read(peer, .1) is None
+        tab.stop_bus()
+        wait(.25)
+        tab.combo_mode.setCurrentIndex(1)
+        tab.btn_set_bitrate.click()
+        wait(.3)
+        assert tab.running and not page.read.isEnabled()
+        page.start()
+        assert read(peer, .2) is None
+        print("PASS: explicit upload, unrelated node, Abort, timeout, listen-only guard")
     finally:
         window.close()
         cmd(peer, "can_stop")
