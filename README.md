@@ -38,6 +38,12 @@ USB OTG (GPIO20/19)      →  USB-C 数据线  (CDC 虚拟串口)
 
 成本更低的替代方案，适合大批量部署或成本敏感场景。
 
+[V1.0 硬件资料](hardware/ch32/v1.0/) · [原理图](hardware/ch32/v1.0/pcb/open-can-link-ch32v203-v1.0-schematic.svg) · [嘉立创 EDA 工程](hardware/ch32/v1.0/pcb/open-can-link-ch32v203-v1.0.epro2) · [免螺丝外壳及打印说明](hardware/ch32/v1.0/structure/) · [板卡 STEP 模型](hardware/ch32/v1.0/structure/open-can-link-ch32v203-v1.0.step)
+
+> **V1.0 打板前请核对供电。** PCB 中 U2（TJA1051T/3）的 VCC 与 C8 接在独立的 `5V` 网络，USB VBUS 接在 `+5V` 网络。网表中未见两者相连，U2 可能无法获得供电。
+>
+> V1.0 的 CAN_S 接 PA2，当前 [CH32 固件](software/ch32/can_bridge/User/Main.c) 使用 PB15。板载 R3（120 Ω）直接跨接 CANH 和 CANL，接入总线时请计入终端电阻。
+
 | 模块 | 型号 |
 |------|------|
 | 主控 | CH32V203C8T6 (RISC-V, 144MHz, 64KB Flash / 20KB RAM) |
@@ -49,7 +55,7 @@ USB OTG (GPIO20/19)      →  USB-C 数据线  (CDC 虚拟串口)
 ```
 CH32V203 CAN_TX (PB9)    →  CAN 模块 TXD
 CH32V203 CAN_RX (PB8)    ←  CAN 模块 RXD
-CH32V203 CAN_S  (PB15)   →  CAN 模块 S   (LOW=正常, HIGH=静音)
+CH32V203 CAN_S  (PA2)    →  CAN 模块 S   (LOW=正常, HIGH=静音)
 CH32V203 USB_D- (PA11)   →  USB 数据线
 CH32V203 USB_D+ (PA12)   →  USB 数据线
 CH32V203 UART_TX (PA9)   →  USB-UART 桥接（调试输出）
