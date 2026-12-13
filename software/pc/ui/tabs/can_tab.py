@@ -66,7 +66,7 @@ class CanTab(QWidget):
         self._setup_ui()
 
         # Frame rate timer
-        self._fps_timer = QTimer()
+        self._fps_timer = QTimer(self)
         self._fps_timer.timeout.connect(self._update_fps)
         self._fps_timer.start(1000)
 
@@ -488,6 +488,10 @@ class CanTab(QWidget):
         if not all([id_text, type_text, dlc_text, data_text]):
             return
 
+        if data_text.text() == "RTR":
+            self.diagnostic.setText("远程帧不能作为数据帧复用，发送区保持不变")
+            self.diagnostic.show()
+            return
         self.edit_id.setText(id_text.text())
         self.radio_hex.setChecked(True)
         if type_text.text() == "EXT":
@@ -496,7 +500,7 @@ class CanTab(QWidget):
             self.radio_std.setChecked(True)
         dlc = int(dlc_text.text())
         self.spin_dlc.setValue(dlc)
-        self.edit_data.setText(data_text.text())
+        self.edit_data.setText("" if dlc == 0 else data_text.text())
 
     def _pause(self, paused):
         if paused:

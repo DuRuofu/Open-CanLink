@@ -92,3 +92,14 @@ PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_waveform.py /dev/cu.usbmodem
 ```sh
 PYTHONPATH=. ../../pc/.venv/bin/python tests/connection_led.py /dev/cu.usbmodem114101
 ```
+
+## v0.6.3 稳定性回归
+
+以下命令仅用于隔离互连的两块 CH32，需关闭占用串口的应用。脚本清空过滤器并改变速率。稳定性测试交替打开两块板共 100 次，测量 1、5、10 ms 周期，拉低 DTR 并有意暂停读取 12 秒。此阶段可能丢帧，需确认恢复后能收到停止应答。采集脚本可指定每个速率的秒数，默认每档 4 秒。长测会生成临时 SQLite 和 CSV，请预留充足磁盘空间。
+
+```sh
+PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_stability.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301
+PYTHONPATH=../../pc ../../pc/.venv/bin/python bench_capture.py /dev/cu.usbmodem114101 /dev/cu.usbmodem114301 --seconds 7200 --rate 500000
+```
+
+v0.6.3 同时给引导程序的分包解码增加长度检查。USB IAP 只替换应用，已有板上的引导程序保持原样。首次烧录工厂镜像才会包含该检查。

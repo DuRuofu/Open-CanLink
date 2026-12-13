@@ -74,6 +74,11 @@ def run(peer, receiver, path):
         print("PASS: live values and SQLite replay match, no replay frames on CAN")
     finally:
         window.close()
+        deadline = time.monotonic() + 3
+        while manager.active and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.002)
+        assert not manager.active, "serial shutdown timeout"
         cmd(peer, "can_stop")
 
 

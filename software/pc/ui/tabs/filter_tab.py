@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 import json
+from secrets import randbits
 
 from PySide6.QtCore import Qt, Signal, QSettings, QTimer
 
@@ -25,7 +26,11 @@ class FilterTab(QWidget):
         self.applied = None
         self.limit = 4
         self.timer = QTimer(self, singleShot=True)
-        self.timer.timeout.connect(lambda: self.result.setText("确认超时，请重连后重试"))
+        self.timer.timeout.connect(self._timeout)
+        self.sequence = randbits(31)
+        self.use_rid = False
+        self.pending_rid = 0
+        self.needs_reconnect = False
         self._setup_ui()
         self._load()
 
@@ -116,6 +121,8 @@ class FilterTab(QWidget):
         self._save()
 
     def _apply(self):
+        if self.needs_reconnect or self.timer.isActive():
+            return
         filters = []
         for row in range(self.table.rowCount()):
             fid = self._parse(self.table.item(row, 0).text())
@@ -129,10 +136,22 @@ class FilterTab(QWidget):
         self.setEnabled(False)
         self.pending = filters
         self.timer.start(800)
-        self.send_requested.emit(build_set_filter(filters))
+        self.sequence = self.sequence % 0xffffffff + 1
+        self.pending_rid = self.sequence if self.use_rid else 0
+        self.send_requested.emit(build_set_filter(filters, self.pending_rid))
+
+    def _timeout(self):
+        self.applied = None
+        self.setEnabled(True)
+        # Legacy responses have no correlation ID. Never accept a late ACK as
+        # confirmation for a second request on the same connection.
+        self.needs_reconnect = not self.use_rid
+        self.btn_apply.setEnabled(self.use_rid)
+        self.result.setText("确认超时，状态未知" if self.use_rid else "确认超时，旧固件请重连后应用")
 
     def on_response(self, msg):
-        if msg.cmd == "set_filter" and self.timer.isActive():
+        if (msg.cmd == "set_filter" and self.timer.isActive()
+                and type(msg.rid) is int and msg.rid == self.pending_rid):
             self.timer.stop()
             if msg.status == "ok":
                 self.applied = self.pending
@@ -150,7 +169,9 @@ class FilterTab(QWidget):
         item.setTextAlignment(align)
         self.table.setItem(row, col, item)
 
-    def set_connected(self, connected: bool, limit=4):
+    def set_connected(self, connected: bool, limit=4, use_rid=False):
+        self.needs_reconnect = False
+        self.use_rid = use_rid
         self.timer.stop()
         self.applied = None
         self.limit = limit
@@ -164,7 +185,7 @@ class FilterTab(QWidget):
         self._save()
 
     def _save(self):
-        self.result.setText("未应用")
+        self.result.setText("请重连后应用" if self.needs_reconnect else "未应用")
         s = QSettings("open-can-link", "Filters")
         items = []
         for r in range(self.table.rowCount()):

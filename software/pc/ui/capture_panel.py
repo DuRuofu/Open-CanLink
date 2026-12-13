@@ -45,12 +45,12 @@ class CapturePanel(QObject):
         self.poll = 0
         self.stop_timer = QTimer(self, singleShot=True)
         self.stop_timer.timeout.connect(self.finish)
-        self.tab.running_changed.connect(self.bus_changed)
+        self.tab.bus_active.connect(self.bus_changed)
 
-    def bus_changed(self, _):
-        if not self.tab.running and self.capture:
+    def bus_changed(self, running):
+        if not running and self.capture:
             self.finish()
-        self.button.setEnabled(self.tab.running and not self.capture)
+        self.button.setEnabled(running and not self.capture)
 
     def toggle(self):
         if self.capture:

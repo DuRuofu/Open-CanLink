@@ -16,12 +16,12 @@ from bench import cmd
 from core.ch32_iap import connect, find_port
 from core.log_manager import LogManager
 from core.recording import export_csv
-from core.waveform import Channel
+from core.waveform import Channel, HISTORY_US
 from core.serial_manager import SerialManager
 from ui.main_window import MainWindow
 
 
-def run(peer, target, folder, rate):
+def run(peer, target, folder, rate, seconds):
     app = QApplication.instance() or QApplication([])
     app.setStyle("Fusion")
     manager = SerialManager()
@@ -61,7 +61,8 @@ def run(peer, target, folder, rate):
         wait(.15)
         cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
         started = time.monotonic()
-        for i in range(80):
+        i = 0
+        while time.monotonic() - started < seconds:
             cmd(peer, "heartbeat", rid=85)
             if i == 20:
                 tab.btn_pause.click()
@@ -71,6 +72,7 @@ def run(peer, target, folder, rate):
                 assert tab.table.rowCount() == 0
                 tab.btn_pause.click()
             wait(.05)
+            i += 1
         window.tab_widget.setCurrentWidget(analysis)
         fps, load = analysis.stats.window(time.monotonic())
         assert 900 < fps < 1100 and 10 < load < 28, (fps, load)
@@ -86,28 +88,41 @@ def run(peer, target, folder, rate):
         with sqlite3.connect(path) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             summary = json.loads(db.execute("SELECT value FROM metadata WHERE key='end'").fetchone()[0])
-            rows = db.execute("SELECT device_us,seq,can_id,data_hex FROM events WHERE kind='rx' ORDER BY rowid").fetchall()
+            # Stream checks so hours of capture never need to fit in RAM.
+            first = last = None
+            count = 0
+            fine = False
+            for stamp, cid, data in db.execute(
+                    "SELECT device_us,can_id,data_hex FROM events WHERE kind='rx' ORDER BY rowid"):
+                if first is None:
+                    first = stamp
+                assert last is None or stamp >= last
+                assert cid == 0x321 and data == "00 01 02 03 04 05 06 07"
+                fine |= bool(stamp % 1000)
+                last = stamp
+                count += 1
+            assert fine
+            retained = db.execute("SELECT count(*) FROM events WHERE kind='rx' AND device_us>=?",
+                                  (last - HISTORY_US,)).fetchone()[0]
             stats = [json.loads(row[0]) for row in db.execute("SELECT raw FROM events WHERE kind='status'")]
-            print(rate, summary, "display", tab.table.rowCount(), "fps", round(len(rows)/elapsed, 1),
+            print(rate, summary, "display", tab.table.rowCount(), "fps", round(count/elapsed, 1),
                   "stats", stats[0], stats[-1], flush=True)
             stream = analysis.stats.streams[0x321, False, False]
             print("analysis", fps, "fps", round(load, 2), "%", stream.metrics(), flush=True)
-            assert stream.count == len(rows) == summary["frames"] > 2000
+            assert stream.count == count == summary["frames"] > 2000
             assert stream.samples == stream.count - 1
             for channel, value in zip(wave.scope.series, (256, 770, 1284, 1798)):
-                assert len(channel.points) == len(rows)
+                assert len(channel.points) == retained
                 assert all(point[1] == value for point in channel.points)
-            print("PASS: four waveform channels", len(rows), "samples each", flush=True)
-            assert abs(stream.mean - (rows[-1][0] - rows[0][0]) / stream.samples) < .001
-            assert len(rows) == stats[-1]["rx_seq"] - stats[0]["rx_seq"]
+            print("PASS: four waveform channels", retained, "samples each", flush=True)
+            assert abs(stream.mean - (last - first) / stream.samples) < .001
+            assert count == stats[-1]["rx_seq"] - stats[0]["rx_seq"]
             assert not any(summary[k] for k in ("gaps", "duplicates", "malformed", "dropped", "resets"))
-            assert all(a[0] <= b[0] for a, b in zip(rows, rows[1:]))
-            assert any(r[0] % 1000 for r in rows)
-            assert all(r[2:] == (0x321, "00 01 02 03 04 05 06 07") for r in rows)
+            assert not any(summary[k] for k in ("overruns", "usb_failures", "device_drops", "command_overflows"))
         out = path.with_suffix(".csv")
         export_csv(path, out)
         with out.open(encoding="utf-8-sig") as f:
-            assert sum(1 for _ in csv.reader(f)) == len(rows) + 1
+            assert sum(1 for _ in csv.reader(f)) == count + 1
         for ext in (False, True):
             for byte in (10, 20):
                 cmd(peer, "send", id=0x123, ext=ext, data=[1, byte, 3])
@@ -127,6 +142,11 @@ def run(peer, target, folder, rate):
         assert not warnings, warnings
     finally:
         window.close()
+        deadline = time.monotonic() + 3
+        while manager.active and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.002)
+        assert not manager.active, "serial shutdown timeout"
         cmd(peer, "can_stop")
         cmd(peer, "set_bitrate", bitrate=500000)
 
@@ -135,13 +155,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sender")
     parser.add_argument("receiver")
+    parser.add_argument("--seconds", type=int, default=4, help="capture time per bitrate")
+    parser.add_argument("--rate", type=int, choices=(500000, 1000000))
     args = parser.parse_args()
+    if args.seconds < 4:
+        parser.error("capture at least four seconds")
     assert args.sender != args.receiver
     for name in (args.receiver, args.sender):
         port, mode, info = connect(find_port(name))
         port.close()
         assert mode == "app" and info.get("rx_stats")
-    for rate in (500000, 1000000):
+    for rate in ([args.rate] if args.rate else (500000, 1000000)):
         port, _, _ = connect(find_port(args.sender))
         with port, tempfile.TemporaryDirectory() as tmp:
-            run(port, args.receiver, Path(tmp), rate)
+            run(port, args.receiver, Path(tmp), rate, args.seconds)

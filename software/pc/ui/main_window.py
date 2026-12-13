@@ -1,10 +1,9 @@
 """Main Window - 主窗口，左右分割布局"""
-import time
 import json
 from PySide6.QtWidgets import (
     QApplication, QMenu, QPushButton, QLabel, QFrame, QTableView, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QSizePolicy, QFileDialog, QMessageBox
 )
-from PySide6.QtCore import Qt, QSettings, QEventLoop, QTimer
+from PySide6.QtCore import Qt, QSettings, QTimer
 from PySide6.QtGui import QActionGroup
 
 from core.usb_ports import CDC_BAUDRATE, available_ports
@@ -22,7 +21,7 @@ from .tabs.analysis_tab import AnalysisTab
 from .tabs.canopen_tab import CanOpenTab
 from .tabs.quick_cmd_tab import QuickCmdTab
 from .tabs.filter_tab import FilterTab
-from core.can_protocol import DeviceInfo, build_get_info
+from core.can_protocol import parse_message, build_get_info
 
 
 class MainWindow(QWidget):
@@ -33,6 +32,10 @@ class MainWindow(QWidget):
         self._serial_manager = serial_manager
         self._log_manager = log_manager
         self._iap = None
+        self._disconnecting = self._close_pending = self._stop_failed = False
+        self._pending_upgrade = None
+        self._stop_timer = QTimer(self, singleShot=True)
+        self._stop_timer.timeout.connect(self._stop_unconfirmed)
         self._setup_ui()
         self._connect_signals()
         self.tools_menu.insertAction(self.upgrade_action, self.can_tab.btn_get_info)
@@ -44,13 +47,14 @@ class MainWindow(QWidget):
         if self._iap is not None:
             event.ignore()
             return
-        if self._serial_manager.is_connected:
+        if self._serial_manager.active:
+            self._close_pending = True
+            self._pending_upgrade = None
+            event.ignore()
             self._disconnect()
-        else:
-            self._serial_manager.disconnect()
+            return
         self.waveform_tab.shutdown()
         self.recording.shutdown()
-        time.sleep(0.05)
         event.accept()
 
     def _setup_ui(self):
@@ -165,7 +169,8 @@ class MainWindow(QWidget):
     def _tools_opened(self):
         info = self.serial_panel.info
         allowed = not info or info.firmware == "ocl-v203-iap" or info.hw == "CH32V203+TJA1051T"
-        self.upgrade_action.setEnabled(allowed and not self._iap)
+        idle = not self._serial_manager.active or self._serial_manager.is_connected
+        self.upgrade_action.setEnabled(allowed and idle and not self._iap and not self._disconnecting)
         self.upgrade_action.setText("CH32 固件升级…" if allowed else "CH32 固件升级（设备不匹配）")
 
     def _status(self, text, online=False):
@@ -184,7 +189,6 @@ class MainWindow(QWidget):
 
         self._serial_manager.connected.connect(self._on_serial_connected)
         self._serial_manager.disconnected.connect(self._on_serial_disconnected)
-        self._serial_manager.error_occurred.connect(self._on_serial_error)
         self._serial_manager.data_received.connect(self._on_data_received)
 
         self.log_panel.btn_clear.clicked.connect(self._log_manager.clear)
@@ -203,6 +207,7 @@ class MainWindow(QWidget):
         self.can_tab.running_changed.connect(self.canopen_tab.dictionary.set_transmit)
         self.can_tab.running_changed.connect(self.quick_cmd_tab.set_connected)
         self.can_tab.response.connect(self.filter_tab.on_response)
+        self.can_tab.response.connect(self._stop_reply)
         self.quick_cmd_tab.send_requested.connect(self._quick_send)
         self.filter_tab.send_requested.connect(self.send_data)
 
@@ -255,8 +260,14 @@ class MainWindow(QWidget):
                 return
         else:
             return
-        if self._serial_manager.is_connected:
+        if self._serial_manager.active:
+            self._pending_upgrade = (filename, device)
             self._disconnect()
+            return
+        self._start_upgrade(filename, device)
+
+    def _start_upgrade(self, filename, device):
+        panel = self.serial_panel
         panel.setEnabled(False)
         self._status("正在升级")
         panel.iap_progress.show()
@@ -285,35 +296,41 @@ class MainWindow(QWidget):
         if worker.result:
             result = worker.result
             if panel.get_port() == worker.device:
-                panel.show_info(DeviceInfo(**{k: result.get(k, "") for k in DeviceInfo.__annotations__}))
+                panel.show_info(parse_message(json.dumps(dict(result, type="info"))))
             self._status(f"已升级至 v{result['version']}   ·   未连接")
         if worker.error:
             self._log_manager.error(worker.error)
             QMessageBox.warning(self, "CH32 升级失败", worker.error)
 
     def _disconnect(self):
+        if self._disconnecting:
+            return
+        self._disconnecting = True
+        self._stop_failed = False
+        self.serial_panel.setEnabled(False)
+        self.tab_widget.setEnabled(False)
+        self._status("正在断开")
         info = self.serial_panel.info
-        if info and info.firmware != "ocl-v203-iap":
-            loop = QEventLoop()
-            confirmed = False
-
-            def check(msg):
-                nonlocal confirmed
-                if msg.cmd == "can_stop":
-                    confirmed = msg.status == "ok"
-                    loop.quit()
-
-            timer = QTimer(loop, singleShot=True)
-            timer.timeout.connect(loop.quit)
-            self.can_tab.response.connect(check)
+        if self._serial_manager.is_connected and info and info.firmware != "ocl-v203-iap":
+            self._stop_timer.start(850)
             self.can_tab.stop_bus()
-            if not confirmed:
-                timer.start(850)
-                loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-            self.can_tab.response.disconnect(check)
-            if not confirmed:
-                self._log_manager.warning("设备未确认停止 CAN")
-                QMessageBox.warning(self, "停止未确认", "未收到停止确认，请检查总线状态。")
+        else:
+            self._serial_manager.disconnect()
+
+    def _stop_reply(self, msg):
+        if self._stop_timer.isActive() and msg.cmd == "can_stop":
+            if msg.status != "ok":
+                self._stop_unconfirmed()
+                return
+            self._stop_timer.stop()
+            self._serial_manager.disconnect()
+
+    def _stop_unconfirmed(self):
+        self._stop_timer.stop()
+        self._pending_upgrade = None
+        self._log_manager.warning("设备未确认停止 CAN，请检查总线状态")
+        self._stop_failed = True
+        self._status("未确认停止 CAN")
         self._serial_manager.disconnect()
 
     def _on_toggle_connection(self):
@@ -324,9 +341,13 @@ class MainWindow(QWidget):
             if not port:
                 self._log_manager.warning("请先选择串口")
                 return
-            self._serial_manager.connect(port, CDC_BAUDRATE, self._log_manager)
+            if self._serial_manager.connect(port, CDC_BAUDRATE, self._log_manager):
+                self.serial_panel.setEnabled(False)
+                self._status("正在连接")
 
     def _on_serial_connected(self):
+        self._stop_failed = False
+        self.serial_panel.setEnabled(True)
         self.serial_panel.show_info()
         self.serial_panel.set_connected_state(True)
         for tab in [self.can_tab, self.quick_cmd_tab, self.filter_tab]:
@@ -336,7 +357,7 @@ class MainWindow(QWidget):
         self._serial_manager.send(build_get_info())
 
     def _identified(self, info):
-        if not self._serial_manager.is_connected:
+        if self._disconnecting or not self._serial_manager.is_connected:
             return
         first = self.serial_panel.info is None
         self.serial_panel.show_info(info)
@@ -353,19 +374,27 @@ class MainWindow(QWidget):
         self._status("已连接" if info.periodic_v2 else "已连接 · 无周期保护", True)
         if first:
             self.can_tab.identify(info)
-            self.filter_tab.set_connected(True, 4 if info.hw.startswith("CH32") else 1)
+            self.filter_tab.set_connected(True, 4 if info.hw.startswith("CH32") else 1, info.filter_rid)
 
     def _on_serial_disconnected(self):
+        if self._stop_timer.isActive():
+            self._stop_unconfirmed()
+        self._disconnecting = False
+        self.serial_panel.setEnabled(True)
+        self.tab_widget.setEnabled(True)
         self.serial_panel.set_connected_state(False)
         self.serial_panel.show_info()
-        if not self._iap:
+        if not self._iap and not self._stop_failed:
             self._status("未连接")
         for tab in [self.can_tab, self.quick_cmd_tab, self.filter_tab]:
             tab.set_connected(False)
         self._log_manager.info("串口已断开")
-
-    def _on_serial_error(self, msg):
-        self._log_manager.error(msg)
+        if self._close_pending:
+            self.close()
+        elif self._pending_upgrade:
+            args = self._pending_upgrade
+            self._pending_upgrade = None
+            self._start_upgrade(*args)
 
     def _on_data_received(self, data):
         for i in range(self.tab_widget.count()):

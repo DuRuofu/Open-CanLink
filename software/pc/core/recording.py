@@ -8,7 +8,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .can_protocol import LineBuffer
+from .can_protocol import LineBuffer, parse_rx
 
 FIELDS = ("host_ns", "monotonic_ns", "direction", "kind", "device_us", "seq",
           "can_id", "ext", "rtr", "dlc", "data_hex", "missing", "raw")
@@ -87,17 +87,12 @@ class Capture:
                         setattr(self, attr, getattr(self, attr) + max(0, value - prev))
                         self.baseline[key] = value
             if direction == "in" and kind == "rx":
-                data = bytes(obj["data"]) if isinstance(obj["data"], list) else None
-                cid, dlc = obj["id"], obj["dlc"]
-                ext, rtr = bool(obj.get("ext")), bool(obj.get("rtr"))
-                if (data is None or type(cid) is not int or not 0 <= cid <= (0x1fffffff if ext else 2047)
-                        or type(dlc) is not int or not 0 <= dlc <= 8 or len(data) != (0 if rtr else dlc)):
+                frame = parse_rx(obj)
+                if frame is None:
                     raise ValueError
-                ms, seq = obj.get("timestamp_ms"), obj.get("seq")
-                us = obj.get("timestamp_us")
-                if any(x is not None and (type(x) is not int or not 0 <= x <= limit)
-                       for x, limit in ((ms, 0xffffffff), (seq, 0xffffffff), (us, 2**63-1))):
-                    raise ValueError
+                data = bytes(frame.data)
+                cid, dlc, ext, rtr = frame.id, frame.dlc, frame.ext, frame.rtr
+                ms, seq, us = obj.get("timestamp_ms"), frame.seq, frame.timestamp_us
                 if us is None and ms is not None:
                     us = ms * 1000
                 missing = 0
@@ -117,7 +112,8 @@ class Capture:
                         data.hex(" ").upper(), missing, raw)
         except (KeyError, ValueError, TypeError, OverflowError):
             kind = "invalid"
-            self.malformed += 1
+            with self.lock:
+                self.malformed += 1
         return (wall, mono, direction, kind, *([None] * 8), raw)
 
     def _run(self):

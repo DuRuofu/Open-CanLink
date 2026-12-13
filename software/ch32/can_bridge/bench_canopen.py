@@ -107,6 +107,11 @@ def run(peer, device):
         print("PASS: explicit upload, unrelated node, Abort, timeout, listen-only guard")
     finally:
         window.close()
+        deadline = time.monotonic() + 3
+        while manager.active and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.002)
+        assert not manager.active, "serial shutdown timeout"
         cmd(peer, "can_stop")
 
 

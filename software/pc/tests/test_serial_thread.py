@@ -43,4 +43,8 @@ class SerialThreadTests(unittest.TestCase):
                 self.assertEqual(calls, [("ok\n", app.thread())])
             finally:
                 manager.disconnect()
-                app.processEvents()
+                end = time.monotonic() + 2
+                while manager.active and time.monotonic() < end:
+                    app.processEvents()
+                    time.sleep(.002)
+                self.assertFalse(manager.active)

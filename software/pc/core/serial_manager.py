@@ -1,5 +1,8 @@
 """Serial Manager - 串口通信管理，线程安全"""
 import threading
+import json
+from collections import deque
+from time import monotonic
 from PySide6.QtCore import QObject, Signal, QThread, Slot, QTimer
 
 
@@ -7,26 +10,22 @@ class SerialWorker(QObject):
     """串口工作线程，负责底层串口通信"""
 
     connected = Signal()
-    disconnected = Signal()
-    device_lost = Signal()  # 设备意外断开（拔线、复位等）
-    error_occurred = Signal(str)
+    error_occurred = Signal(object, str)
     data_received = Signal(str)
     data_sent = Signal(str)
 
-    def __init__(self):
+    def __init__(self, mailbox):
         super().__init__()
+        self.mailbox = mailbox
         self.serial_port = None
-        self.capture = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.read_data)
         self.is_running = False
-        self._lock = threading.Lock()
         self._read_error_count = 0
 
     @Slot()
     def open_serial(self):
         port_name, baud_rate = self.settings
-        """打开串口"""
         import serial
         try:
             self.serial_port = serial.Serial(
@@ -43,55 +42,111 @@ class SerialWorker(QObject):
             self.timer.start(5)
             self.connected.emit()
         except Exception as e:
-            self.error_occurred.emit(f"串口打开失败: {str(e)}")
+            self.error_occurred.emit(self.mailbox, f"串口打开失败: {str(e)}")
+            self.close_serial()
 
+    @Slot()
     def close_serial(self):
-        """关闭串口"""
-        with self._lock:
-            self.is_running = False
+        self.timer.stop()
+        self.is_running = False
+        self.mailbox.stop()
+        try:
             if self.serial_port and self.serial_port.is_open:
                 self.serial_port.close()
-        self.disconnected.emit()
+        except Exception as exc:
+            self.error_occurred.emit(self.mailbox, f"关闭串口失败: {exc}")
+        finally:
+            QThread.currentThread().quit()
 
-    def send_data(self, data):
-        """发送数据"""
-        with self._lock:
-            if not self.is_running or not self.serial_port or not self.serial_port.is_open:
-                return False
-            try:
-                self.serial_port.write(data.encode('utf-8'))
-                if self.capture:
-                    self.capture.feed("out", data)
-            except Exception as e:
-                self.error_occurred.emit(f"数据发送失败: {str(e)}")
-                return False
-        self.data_sent.emit(data.strip())
-        return True
+    @Slot()
+    def write_next(self):
+        if not self.is_running:
+            return
+        request = self.mailbox.pop()
+        if request is None:
+            return
+        data, expires = request
+        if expires and monotonic() >= expires:
+            self.error_occurred.emit(self.mailbox, "串口拥塞，已丢弃过期命令")
+            return
+        try:
+            payload = data.encode("utf-8")
+            if self.serial_port.write(payload) != len(payload):
+                raise OSError("串口写入不完整")
+            self.mailbox.record("out", data)
+            self.data_sent.emit(data.strip())
+        except Exception as exc:
+            self.error_occurred.emit(self.mailbox, f"数据发送失败: {exc}")
+            # A partial JSON command must never be joined to a later write.
+            self.close_serial()
 
+    @Slot()
     def read_data(self):
-        """读取串口数据（由定时器调用）"""
-        data = None
-        with self._lock:
-            if not self.is_running or not self.serial_port or not self.serial_port.is_open:
-                return
-            try:
-                if self.serial_port.in_waiting > 0:
-                    data = self.serial_port.read(self.serial_port.in_waiting)
-                    if self.capture:
-                        self.capture.feed("in", data)
-                    self._read_error_count = 0
-            except Exception as e:
-                self._read_error_count += 1
-                # 连续出错达到阈值 → 设备已断开，通知上层
-                if self._read_error_count >= 5:
-                    self.is_running = False
-                    self.device_lost.emit()
-                elif self._read_error_count == 1:
-                    # 仅第一次记录错误，避免日志刷屏
-                    self.error_occurred.emit(f"数据读取失败: {str(e)}")
-        if data:
-            decoded = data.decode('utf-8', errors='ignore')
-            self.data_received.emit(decoded)
+        if not self.is_running:
+            return
+        try:
+            size = self.serial_port.in_waiting
+            if size:
+                data = self.serial_port.read(size)
+                self.mailbox.record("in", data)
+                self.data_received.emit(data.decode("utf-8", errors="ignore"))
+            self._read_error_count = 0
+        except Exception as exc:
+            self._read_error_count += 1
+            if self._read_error_count == 1:
+                self.error_occurred.emit(self.mailbox, f"数据读取失败: {exc}")
+            if self._read_error_count >= 5:
+                self.close_serial()
+
+
+class Mailbox:
+    """Only short queue operations share a lock. Serial I/O never holds it."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.queue = deque()
+        self.closed = False
+        self.capture = None
+
+    def stop(self):
+        with self.lock:
+            self.closed = True
+            self.queue.clear()
+
+    def put(self, data):
+        try:
+            command = json.loads(data).get("cmd")
+        except (ValueError, AttributeError):
+            return False
+        with self.lock:
+            if self.closed:
+                return False
+            if command == "can_stop":
+                self.queue.clear()
+            elif command == "periodic_stop_all":
+                self.queue = deque(item for item in self.queue
+                                   if item[0] not in ("heartbeat", "periodic_start", "periodic_stop_all"))
+            # Reserve one extra slot for stop-all, never evict unrelated commands.
+            elif len(self.queue) >= 32:
+                return False
+            if command in ("can_stop", "periodic_stop_all"):
+                if self.queue and self.queue[0][0] == "can_stop" and command != "can_stop":
+                    return False
+                self.queue.appendleft((command, data, None))
+            else:
+                self.queue.append((command, data, monotonic() + .1))
+            return True
+
+    def pop(self):
+        with self.lock:
+            if self.queue:
+                _, data, expires = self.queue.popleft()
+                return data, expires
+
+    def record(self, direction, data):
+        with self.lock:
+            capture = self.capture
+        if capture:
+            capture.feed(direction, data)
 
 
 class SerialManager(QObject):
@@ -99,6 +154,8 @@ class SerialManager(QObject):
 
     connected = Signal()
     disconnected = Signal()
+    _write = Signal()
+    _close = Signal()
     error_occurred = Signal(str)
     data_received = Signal(str)
     data_sent = Signal(str)
@@ -109,26 +166,28 @@ class SerialManager(QObject):
         self._log_manager = None
         self._thread = None
         self._is_connected = False
+        self._closing = False
         self._partial_log = ""
 
     @property
     def is_connected(self):
         return self._is_connected
 
+    @property
+    def active(self):
+        return self._thread is not None
+
     def connect(self, port_name, baud_rate, log_manager=None):
-        """连接串口"""
-        if self._is_connected:
+        if self.active:
             return False
-        if self._thread:
-            self.disconnect()
-
+        self._closing = False
+        self._mailbox = Mailbox()
         self._thread = QThread()
-        self._worker = SerialWorker()
+        self._worker = SerialWorker(self._mailbox)
         self._worker.moveToThread(self._thread)
-
+        self._write.connect(self._worker.write_next)
+        self._close.connect(self._worker.close_serial)
         self._worker.connected.connect(self._on_connected)
-        self._worker.disconnected.connect(self._on_disconnected)
-        self._worker.device_lost.connect(self._on_device_lost)
         # Bound QObject slots marshal worker events to the GUI thread. A lambda
         # runs in the emitter thread and must never append to a QTextBrowser.
         self._log_manager = log_manager
@@ -140,57 +199,54 @@ class SerialManager(QObject):
         self._worker.settings = port_name, baud_rate
         self._thread.started.connect(self._worker.open_serial)
         self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.finished.connect(self._finished)
         self._thread.start()
         return True
 
     def disconnect(self):
-        """断开串口"""
-        if self._worker:
-            self._worker.close_serial()
-        if self._thread:
-            self._thread.quit()
-            if not self._thread.wait(3000):
-                self._thread.terminate()
-                self._thread.wait(1000)
-        # Clean up Qt objects to prevent leaks on reconnect
-        self._worker = None
-        if self._thread:
-            self._thread.deleteLater()
-            self._thread = None
-        self._is_connected = False
+        if self.active and not self._closing:
+            self._closing = True
+            self._is_connected = False
+            self._mailbox.stop()
+            self._close.emit()
 
     def set_capture(self, capture):
-        if self._worker:
-            with self._worker._lock:
-                self._worker.capture = capture
+        if self.active:
+            with self._mailbox.lock:
+                self._mailbox.capture = capture
 
     def send(self, data):
-        """发送数据"""
-        if self._worker and self._is_connected:
-            return self._worker.send_data(data)
-        return False
+        """True means queued. Completion and errors arrive asynchronously."""
+        if not self.is_connected:
+            return False
+        if not self._mailbox.put(data):
+            self._on_error(self._mailbox, "串口发送队列不可用，命令未发送")
+            return False
+        self._write.emit()
+        return True
 
+    @Slot()
     def _on_connected(self):
-        self._is_connected = True
-        self.connected.emit()
+        if self.sender() is self._worker and not self._closing:
+            self._is_connected = True
+            self.connected.emit()
 
-    def _on_disconnected(self):
-        self._is_connected = False
-        self.disconnected.emit()
-
-    def _on_device_lost(self):
-        """设备意外断开（拔线/复位），自动清理"""
-        self._is_connected = False
-        self.disconnected.emit()
-
-    @Slot(str)
-    def _on_error(self, msg):
-        if self.sender() is not self._worker:
+    @Slot()
+    def _finished(self):
+        if self.sender() is not self._thread:
             return
-        log_manager = self._log_manager
-        self.error_occurred.emit(msg)
-        if log_manager:
-            log_manager.error(msg)
+        self._thread.deleteLater()
+        self._thread = self._worker = None
+        self._is_connected = self._closing = False
+        self.disconnected.emit()
+
+    @Slot(object, str)
+    def _on_error(self, mailbox, msg):
+        # The QObject may already be deleted when an open/close error arrives.
+        if mailbox is self._mailbox:
+            self.error_occurred.emit(msg)
+            if self._log_manager:
+                self._log_manager.error(msg)
 
     @Slot(str)
     def _on_data_received(self, data):
