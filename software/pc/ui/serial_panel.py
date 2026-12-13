@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QSettings
 
+from core.usb_ports import display_name
 
 
 class SerialPanel(QWidget):
@@ -91,11 +92,7 @@ class SerialPanel(QWidget):
         combo.clear()
         for port in ports:
             device = port.device
-            label = device
-            if (port.vid, port.pid) == (0x1A86, 0xFE0C):
-                suffix = device.removeprefix("/dev/cu.usbmodem")
-                label = f"Open-CanLink · {suffix or device}"
-            combo.addItem(label, device)
+            combo.addItem(display_name(port), device)
             combo.setItemData(combo.count() - 1, device, Qt.ItemDataRole.ToolTipRole)
         combo.setPlaceholderText("请选择设备" if ports else "未发现串口")
         if current:

@@ -3,14 +3,13 @@ import argparse
 import time
 
 import serial
-from bench import cmd, read
+from bench import cmd
 
 
 def check_led(port, expected):
     for _ in range(5):
-        port.write(b'{"cmd":"get_led"}\n')
-        state = read(port, .2)
-        assert state and state["type"] == "led" and not state["dma_error"], state
+        state = cmd(port, "get_led")
+        assert not state["dma_error"], state
         if state["dma_done"] and state["pa7_grb"] == state["grb"] == expected:
             return
         time.sleep(.005)

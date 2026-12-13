@@ -1,94 +1,31 @@
-# open-can-link 快速上手指南
+# Open-CanLink 快速上手
 
-## 准备工作
+已装桥接固件的模块可以直接连接上位机。空白板请先看 [CH32 首次烧录](../software/ch32/can_bridge/README.md#首次烧录) 或 [ESP32-S3 固件指南](firmware.md)。
 
-### 硬件
+## 连接模块
 
-- ESP32-S3 开发板
-- TJA1051T 等 CAN 收发器模块
-- USB-C 数据线
-- 120Ω 终端电阻（CAN 总线两端各一个）
+1. 用支持数据传输的 USB 线连接模块。关闭占用该串口的串口终端或其他程序。
+2. 运行已构建的 Open-CanLink，或在 [software/pc](../software/pc/) 中双击 macOS 的 `Open-CanLink.command` 或 Windows 的 `Open-CanLink.bat`。源码环境和打包方法见[构建说明](../software/pc/README.md)。
+3. 在左侧刷新设备并点击 **连接**。悬停可查看实际串口路径。CH32 的显示后缀来自系统端口名，换 USB 接口后可能变化。
+4. 核对硬件型号、PCB 版本和固件版本。CH32 v0.6.2 识别时短闪白灯，随后停止状态为蓝灯。连接会请求停止 CAN，接入正在运行的设备前请确认影响。
 
-### 软件
+## 选择工作模式
 
-- ESP-IDF 6.0.1
-- Python 3.12+（PC 上位机）
-- `uv` 包管理器
+在 **CAN 收发** 页面选择与总线一致的速率，再启动 CAN。支持 125、250、500 kbit/s 和 1 Mbit/s 的经典 CAN。USB 串口的 115200 设置与 CAN 速率无关。
 
-## 第一步：验证 CAN 硬件
+- **监听已有网络**时，支持只听的 CH32 默认使用只听模式，灯为青色，不发送数据或 ACK。确认总线已有其他应答节点。V1.0 板载 120 Ω 终端，接入前核对总线终端配置。
+- **两板独立互测**时，确认 CANH 对 CANH、CANL 对 CANL，参考地与终端配置正确。两端各用一个上位机实例，选相同速率和正常模式，启动后绿灯常亮。切换模式前先停止 CAN。
 
-烧录 `twai_loopback` 测试程序，验证 ESP32-S3 TWAI 控制器和 TJA1051 连接。
+## 验证双向收发
 
-```bash
-cd software/esp32/test/twai_loopback
-idf.py set-target esp32s3
-idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
-```
+仅在隔离的两板测试网络上操作。两端先清除接收过滤并应用。在一端选择标准帧、十六进制 ID `123`、DLC 4、数据 `01 02 03 04`，点击 **发送一次**。在另一端确认 ID 和数据，再交换方向。完成后两端停止 CAN，确认停止应答。
 
-观察串口输出，确认所有比特率测试 PASS。
+| 现象 | 优先检查 |
+| --- | --- |
+| 设备列表为空或连接失败 | USB 数据线、端口占用、系统是否枚举出 USB CDC 设备 |
+| 只有一侧收到帧，发送端提示缺 ACK | 对端是否只听、两端速率、接线及终端电阻 |
+| 能连接但没有 CAN 数据 | CAN 是否已启动，是否有其他发送节点，过滤规则是否放行 |
+| CH32 V1.0 收发异常 | 核对[收发器供电与板载终端](../README.md#硬件)，排查故障后再重启 CAN |
+| 设备进入 IAP | 使用[完整应用升级包恢复](../software/ch32/can_bridge/README.md#usb-升级) |
 
-## 第二步：验证 USB 串口
-
-烧录 `usb_cdc_echo` 测试程序，验证 USB CDC 虚拟串口。
-
-```bash
-cd software/esp32/test/usb_cdc_echo
-idf.py set-target esp32s3
-idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
-```
-
-用串口工具（如 screen、minicom 或 PC 上位机）连接，输入字符确认回显。
-
-## 第三步：烧录桥接固件
-
-```bash
-cd software/esp32/can_bridge
-idf.py set-target esp32s3
-idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
-```
-
-## 第四步：启动 PC 上位机
-
-```bash
-cd software/pc
-uv sync
-uv run python main.py
-```
-
-1. 点击「刷新」扫描串口
-2. 选择 ESP32 对应的串口（如 `/dev/cu.usbmodem*` 或 `COMx`）
-3. 点击「连接」
-4. 切换到「CAN 发送」标签页
-5. 点击「CAN Start」启动 CAN 接口
-6. 输入 CAN ID 和数据，点击「发送一次」
-7. 切换到「CAN 监视器」查看接收到的 CAN 帧
-
-## 快速测试
-
-发送设备信息查询:
-```json
-{"cmd":"get_info"}
-```
-
-预期响应:
-```json
-{"type":"info","firmware":"open-can-link","version":"0.1.0","hw":"ESP32-S3+TJA1051"}
-```
-
-发送一个 CAN 帧:
-```json
-{"cmd":"send","id":291,"ext":false,"data":[1,2,3,4]}
-```
-
-## 故障排查
-
-| 问题 | 可能原因 | 解决方法 |
-|------|---------|---------|
-| CAN 测试失败 | TJA1051 未连接 | 检查 TX→TXD, RX→RXD 连线 |
-| USB 不识别 | TinyUSB 未启用 | 检查 `sdkconfig.defaults` |
-| 串口连接失败 | 驱动问题 | macOS: 无需驱动; Windows: 安装 CP210x 驱动 |
-| 无 CAN 数据 | CAN 未启动 | 发送 `{"cmd":"can_start"}` |
-| Bus-off 错误 | 终端电阻缺失 | 确保 CAN 总线两端有 120Ω 电阻 |
+更多操作见[上位机使用指南](pc_upper_computer.md)。脚本开发见[通信协议](protocol.md)。

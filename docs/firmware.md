@@ -1,4 +1,6 @@
-# open-can-link 固件开发指南
+# ESP32-S3 固件开发指南
+
+CH32V203 的编译、首次烧录、USB 升级与双板回归见 [CH32 开发指南](../software/ch32/can_bridge/README.md)。以下各组命令从仓库根目录执行，请先将环境变量 `PORT` 设为目标 ESP32 串口。
 
 ## 环境准备
 
@@ -32,7 +34,7 @@ software/esp32/
 cd software/esp32/test/twai_loopback
 idf.py set-target esp32s3   # 首次
 idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
+idf.py -p "${PORT:?请先指定 ESP32 串口}" flash monitor
 ```
 
 ### 2. usb_cdc_echo — USB 串口测试
@@ -47,7 +49,7 @@ idf.py -p /dev/cu.usbmodem* flash monitor
 cd software/esp32/test/usb_cdc_echo
 idf.py set-target esp32s3
 idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
+idf.py -p "${PORT:?请先指定 ESP32 串口}" flash monitor
 ```
 
 ### 3. can_bridge — 综合桥接程序
@@ -65,7 +67,7 @@ USB CDC ↔ CAN 桥接，实现完整 JSON 协议。
 cd software/esp32/can_bridge
 idf.py set-target esp32s3
 idf.py build
-idf.py -p /dev/cu.usbmodem* flash monitor
+idf.py -p "${PORT:?请先指定 ESP32 串口}" flash monitor
 ```
 
 ## 引脚定义
@@ -127,4 +129,4 @@ component_name/
 
 ## 协议
 
-详见 [docs/protocol.md](../../docs/protocol.md)。设备上电后 CAN 默认停止，需要发送 `{"cmd":"can_start"}` 启动。
+详见 [docs/protocol.md](protocol.md)。设备上电后 CAN 默认停止，需要发送 `{"cmd":"can_start"}` 启动。

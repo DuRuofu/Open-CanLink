@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSettings, QEventLoop, QTimer
 from PySide6.QtGui import QActionGroup
 
+from core.usb_ports import CDC_BAUDRATE, available_ports
 from core.version import APP_VERSION
 from core.firmware import BUNDLED, versions
 from .theme import stylesheet, palette
@@ -214,11 +215,7 @@ class MainWindow(QWidget):
             self.waveform_tab.edit(source=(*key[:2], byte))
 
     def refresh_ports(self):
-        import serial.tools.list_ports
-        known = {(0x1a86, 0xfe0c): 0, (0x303a, 0x4001): 1}
-        ports = sorted(serial.tools.list_ports.comports(),
-                 key=lambda p: (known.get((p.vid, p.pid), 2), p.device))
-        self.serial_panel.set_port_list(ports)
+        self.serial_panel.set_port_list(available_ports())
 
     def _upgrade(self):
         from core.ch32_iap import find_port
@@ -327,7 +324,7 @@ class MainWindow(QWidget):
             if not port:
                 self._log_manager.warning("请先选择串口")
                 return
-            self._serial_manager.connect(port, 115200, self._log_manager)
+            self._serial_manager.connect(port, CDC_BAUDRATE, self._log_manager)
 
     def _on_serial_connected(self):
         self.serial_panel.show_info()

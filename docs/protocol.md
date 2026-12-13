@@ -1,6 +1,6 @@
 # open-can-link 通信协议
 
-USB CDC 和 Wi-Fi 共用同一套 JSON 命令协议。
+ESP32-S3 和 CH32V203 通过 USB CDC 使用换行分隔的 JSON。扩展能力取决于设备返回的 `get_info`。
 
 ---
 

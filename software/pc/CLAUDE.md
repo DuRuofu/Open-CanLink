@@ -21,7 +21,7 @@
 
 ### 物理层
 
-- 串口通信，波特率可配置（9600 ~ 921600）
+- USB CDC 固定以 115200 打开。CAN 速率独立设置
 - 数据以换行符 `\n` 分隔，每行一条完整的 JSON 消息
 - 编码：UTF-8
 - 支持 `\r\n` (Windows) 和 `\n` (Unix) 两种换行
@@ -84,14 +84,18 @@ software/pc/
 │   └── can_protocol.py         # 协议编解码 (LineBuffer + parse_message + build_*)
 └── ui/
     ├── main_window.py          # 主窗口 QSplitter 左右布局
-    ├── serial_panel.py         # 左侧：串口配置面板 (端口选择/波特率/连接)
+    ├── serial_panel.py         # 左侧：串口配置面板 (设备选择/刷新/连接)
     ├── log_panel.py            # 左侧：日志面板 (彩色日志/清除/保存)
     ├── tab_widget.py           # 右侧：标签页容器
     └── tabs/
         ├── can_tab.py          # CAN 收发 (监控表格 + 发送面板 + 周期发送 + 面板设置)
         ├── quick_cmd_tab.py    # 快捷指令 (一键发送保存的命令)
         ├── filter_tab.py       # 过滤器配置 (CAN 硬件过滤)
-        └── data_exchange_tab.py # 通用数据收发 (文本收发，可用于调试自定义协议)
+        ├── canopen_tab.py      # 总线监视及对象字典
+        ├── dictionary_page.py  # EDS 与 SDO 读取
+        ├── analysis_tab.py     # 总线分析
+        ├── waveform_tab.py     # 波形与回放
+        └── data_exchange_tab.py # 未注册的通用串口示例
 ```
 
 ### 数据流

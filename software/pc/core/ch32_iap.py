@@ -9,8 +9,10 @@ import serial
 from serial.tools.list_ports import comports
 
 if __package__:
+    from .usb_ports import CDC_BAUDRATE, CH32_USB_ID
     from .firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
 else:
+    from usb_ports import CDC_BAUDRATE, CH32_USB_ID
     from firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
 
 
@@ -24,7 +26,7 @@ def packets(package):
 
 
 def find_port(device=None, location=None):
-    matches = [p for p in comports() if (p.vid, p.pid) == (0x1A86, 0xFE0C)
+    matches = [p for p in comports() if (p.vid, p.pid) == CH32_USB_ID
                and (not device or p.device == device)
                and (not location or p.location == location)]
     if len(matches) != 1:
@@ -65,7 +67,7 @@ def connect(target, expected=None):
     while True:
         try:
             current = find_port(None if target.location else target.device, target.location)
-            port = serial.Serial(current.device, 115200, timeout=.3, write_timeout=2, exclusive=True)
+            port = serial.Serial(current.device, CDC_BAUDRATE, timeout=.3, write_timeout=2, exclusive=True)
             try:
                 mode, info = identify(port)
                 if expected and mode != expected:

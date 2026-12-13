@@ -1,7 +1,7 @@
 [project]
 name = "serial-port-app"
 version = "0.9.1"
-description = "Serial port upper computer template for testing embedded devices"
+description = "Open-CanLink desktop CAN monitor and USB firmware updater"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

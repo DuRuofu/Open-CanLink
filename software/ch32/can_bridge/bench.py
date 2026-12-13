@@ -27,7 +27,7 @@ def cmd(p, name, **args):
     msg = read(p)
     if not msg:
         raise RuntimeError(f"{p.port} {name}: timeout")
-    if name in ('get_info', 'get_status'):
+    if name in ('get_info', 'get_status', 'get_led'):
         assert msg['type'] == name[4:], msg
     else:
         assert msg.get('cmd') == name and msg.get('status') == 'ok', (name, msg)
