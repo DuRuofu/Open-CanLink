@@ -138,7 +138,7 @@ open-can-link/
 
 ## 未来计划
 
-CH32 v0.6.1 支持周期心跳、只听、微秒接收时间和分层丢帧统计。上位机 v0.9.0 支持[EDS 对象字典与 SDO 读取](docs/pc_upper_computer.md#canopen-对象字典)、[波形与离线回放](docs/pc_upper_computer.md#波形与离线回放)、[总线分析](docs/pc_upper_computer.md#总线分析)和[连续录制与恢复](docs/pc_upper_computer.md#连续录制与恢复)。后续继续验证长时间采集与异常工况。详见[软件开发计划与底盘需求评审](docs/roadmap.md)，含已复现问题、实施顺序和验收条件。
+CH32 v0.6.1 支持周期心跳、只听、微秒接收时间和分层丢帧统计。上位机 v0.9.1 支持[EDS 对象字典与 SDO 读取](docs/pc_upper_computer.md#canopen-对象字典)、[波形与离线回放](docs/pc_upper_computer.md#波形与离线回放)、[总线分析](docs/pc_upper_computer.md#总线分析)和[连续录制与恢复](docs/pc_upper_computer.md#连续录制与恢复)。后续继续验证长时间采集与异常工况。详见[软件开发计划与底盘需求评审](docs/roadmap.md)，含已复现问题、实施顺序和验收条件。
 
 **v0.3.3 使用提示**：扩展帧 ID 大于 0x7FF 时，上位机单停和“全部停止”都可能未生效。CH32 可用 `can_stop` 清除周期任务并停止 CAN，需核实设备确认和实际总线状态。停止发帧不能保证电机停转。
 

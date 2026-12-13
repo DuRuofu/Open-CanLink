@@ -120,8 +120,8 @@ class Plot(QWidget):
 
     def _draw(self, p):
         dark = self.palette().base().color().lightness() < 128
-        grid = QColor("#354459" if dark else "#e2e9f0")
-        text = QColor("#a5b6ca" if dark else "#64778d")
+        grid = QColor("#414141" if dark else "#e2e2e2")
+        text = QColor("#bdbdbd" if dark else "#606060")
         colors = NIGHT if dark else COLORS
         left, right, rows = self.snapshot
         rect = self.rect().adjusted(82, 12, -24, -32)

@@ -6,8 +6,8 @@ from html import escape
 class LogManager:
     """日志管理器，提供统一的日志格式和彩色输出"""
 
-    LIGHT = dict(INFO="#516479", SEND="#155bbe", RECV="#08766f", ERROR="#bf3445", WARNING="#93570b")
-    DARK = dict(INFO="#acbfd2", SEND="#79baff", RECV="#61dbc1", ERROR="#ff929e", WARNING="#ffcc80")
+    LIGHT = dict(INFO="#595959", SEND="#70449a", RECV="#18704a", ERROR="#bf3445", WARNING="#93570b")
+    DARK = dict(INFO="#bdbdbd", SEND="#cfabef", RECV="#83dca7", ERROR="#ff929e", WARNING="#ffcc80")
 
     def set_dark(self, dark):
         colors = self.DARK if dark else self.LIGHT

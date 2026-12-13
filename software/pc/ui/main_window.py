@@ -177,7 +177,6 @@ class MainWindow(QWidget):
         self._log_manager.set_text_browser(self.log_panel.get_log_browser())
 
         self.can_tab.device_info.connect(self._identified)
-        self.serial_panel.combo_ports.currentTextChanged.connect(lambda _: self.serial_panel.show_info())
         self.upgrade_action.triggered.connect(self._upgrade)
         self.serial_panel.btn_refresh.clicked.connect(self.refresh_ports)
         self.serial_panel.btn_connect.clicked.connect(self._on_toggle_connection)
@@ -217,8 +216,8 @@ class MainWindow(QWidget):
     def refresh_ports(self):
         import serial.tools.list_ports
         known = {(0x1a86, 0xfe0c): 0, (0x303a, 0x4001): 1}
-        ports = [p.device for p in sorted(serial.tools.list_ports.comports(),
-                 key=lambda p: (known.get((p.vid, p.pid), 2), p.device))]
+        ports = sorted(serial.tools.list_ports.comports(),
+                 key=lambda p: (known.get((p.vid, p.pid), 2), p.device))
         self.serial_panel.set_port_list(ports)
 
     def _upgrade(self):
@@ -284,7 +283,7 @@ class MainWindow(QWidget):
         panel.setEnabled(True)
         panel.iap_progress.hide()
         self.refresh_ports()
-        panel.combo_ports.setCurrentText(worker.device)
+        panel.select_port(worker.device)
         self._status("未连接")
         if worker.result:
             result = worker.result
@@ -325,11 +324,10 @@ class MainWindow(QWidget):
             self._disconnect()
         else:
             port = self.serial_panel.get_port()
-            baudrate = self.serial_panel.get_baudrate()
             if not port:
                 self._log_manager.warning("请先选择串口")
                 return
-            self._serial_manager.connect(port, baudrate, self._log_manager)
+            self._serial_manager.connect(port, 115200, self._log_manager)
 
     def _on_serial_connected(self):
         self.serial_panel.show_info()

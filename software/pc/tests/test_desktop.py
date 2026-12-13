@@ -1,6 +1,7 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
@@ -55,6 +56,45 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(table.showGrid())
             self.assertTrue(table.alternatingRowColors())
         w.close()
+
+    def test_usb_labels_and_connection(self):
+        manager, log = SerialManager(), LogManager()
+        window = MainWindow(manager, log)
+        panel = window.serial_panel
+        self.assertFalse(hasattr(panel, "combo_baudrate"))
+        first, second, win = [SimpleNamespace(device=path, vid=0x1a86, pid=0xfe0c)
+                              for path in ("/dev/cu.usbmodem114101", "/dev/cu.usbmodem114301", "COM7")]
+        other = SimpleNamespace(device="COM9", vid=None, pid=None)
+        panel.set_port_list([first, second, win, other])
+        self.assertEqual([panel.combo_ports.itemText(i) for i in range(4)],
+                         ["Open-CanLink · 114101", "Open-CanLink · 114301", "Open-CanLink · COM7", "COM9"])
+        with patch("ui.serial_panel.QSettings") as settings:
+            settings.return_value.value.return_value = second.device
+            panel.restore_settings()
+            panel.save_settings()
+            settings.return_value.setValue.assert_called_once_with("port", second.device)
+        panel.set_port_list([second, first])
+        self.assertEqual(panel.combo_ports.toolTip(), second.device)
+        with patch.object(manager, "connect") as connect:
+            panel.btn_connect.click()
+            connect.assert_called_once_with(second.device, 115200, log)
+        panel.set_port_list([first])
+        self.assertFalse(panel.btn_connect.isEnabled())
+        self.assertEqual(panel.get_port(), "")
+        window._iap = Mock(device=second.device, error=None, result=None)
+        with patch("serial.tools.list_ports.comports", return_value=[first, second]):
+            window._upgrade_finished()
+        self.assertEqual(panel.get_port(), second.device)
+        window.close()
+
+    def test_neutral_themes(self):
+        from ui.theme import LIGHT, DARK, stylesheet
+        from PySide6.QtGui import QColor
+        for dark, colors in ((False, LIGHT), (True, DARK)):
+            self.assertNotIn("$", stylesheet(dark))
+            for key, color in colors.items():
+                if key != "online":
+                    self.assertEqual(QColor(color).saturation(), 0, key)
 
     def test_device_info(self):
         w = MainWindow(SerialManager(), LogManager())
