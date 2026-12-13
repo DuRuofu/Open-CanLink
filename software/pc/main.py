@@ -3,6 +3,7 @@ import sys, os
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
 
+from core.version import APP_VERSION
 from core.serial_manager import SerialManager
 from core.log_manager import LogManager
 from ui.main_window import MainWindow
@@ -15,6 +16,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setApplicationVersion(APP_VERSION)
     app.setApplicationName("open-can-link")
 
     logo_path = os.path.join(os.path.dirname(__file__), "logo.png")

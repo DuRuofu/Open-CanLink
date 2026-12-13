@@ -50,6 +50,9 @@ def run(peer, target, folder, rate):
         tab.btn_set_bitrate.click()
         wait(.25)
         assert tab.can_transmit
+        analysis = window.analysis_tab
+        window.tab_widget.setCurrentWidget(analysis)
+        assert analysis.live and analysis.stats.bitrate == rate
         window.recording.start(path, "isolated pair, nominal 1 ms")
         wait(.15)
         cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
@@ -62,9 +65,11 @@ def run(peer, target, folder, rate):
                 window.tab_widget.bar.setCurrentIndex(1)
             if i == 45:
                 assert tab.table.rowCount() == 0
-                window.tab_widget.bar.setCurrentIndex(0)
+                window.tab_widget.setCurrentWidget(analysis)
                 tab.btn_pause.click()
             wait(.05)
+        fps, load = analysis.stats.window(time.monotonic())
+        assert 900 < fps < 1100 and 10 < load < 28, (fps, load)
         cmd(peer, "periodic_stop_all", rid=86)
         elapsed = time.monotonic() - started
         manager.send('{"cmd":"get_status"}\n')
@@ -81,7 +86,11 @@ def run(peer, target, folder, rate):
             stats = [json.loads(row[0]) for row in db.execute("SELECT raw FROM events WHERE kind='status'")]
             print(rate, summary, "display", tab.table.rowCount(), "fps", round(len(rows)/elapsed, 1),
                   "stats", stats[0], stats[-1], flush=True)
-            assert len(rows) == summary["frames"] > 2000
+            stream = analysis.stats.streams[0x321, False, False]
+            print("analysis", fps, "fps", round(load, 2), "%", stream.metrics(), flush=True)
+            assert stream.count == len(rows) == summary["frames"] > 2000
+            assert stream.samples == stream.count - 1
+            assert abs(stream.mean - (rows[-1][0] - rows[0][0]) / stream.samples) < .001
             assert len(rows) == stats[-1]["rx_seq"] - stats[0]["rx_seq"]
             assert not any(summary[k] for k in ("gaps", "duplicates", "malformed", "dropped", "resets"))
             assert all(a[0] <= b[0] for a, b in zip(rows, rows[1:]))
@@ -91,6 +100,22 @@ def run(peer, target, folder, rate):
         export_csv(path, out)
         with out.open(encoding="utf-8-sig") as f:
             assert sum(1 for _ in csv.reader(f)) == len(rows) + 1
+        for ext in (False, True):
+            for byte in (10, 20):
+                cmd(peer, "send", id=0x123, ext=ext, data=[1, byte, 3])
+        wait(.25)
+        analysis.search.setText("123")
+        analysis.refresh()
+        assert analysis.model.rowCount() == 2
+        for ext in (False, True):
+            group = analysis.stats.streams[0x123, ext, False]
+            assert group.count == 2 and group.payload == bytes([1, 20, 3])
+            assert group.changed[0] < 0 and group.changed[1] >= 0 and group.changed[2] < 0
+        stats_file = folder / "stats.csv"
+        analysis.write_csv(stats_file)
+        with stats_file.open(encoding="utf-8-sig") as file:
+            assert [r["Type"] for r in csv.DictReader(file)] == ["STD", "EXT"]
+        print("PASS: same ID, byte changes, view filter, statistics CSV", flush=True)
         assert not warnings, warnings
     finally:
         window.close()

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSettings, QEventLoop, QTimer
 from PySide6.QtGui import QActionGroup
 
+from core.version import APP_VERSION
 from core.firmware import BUNDLED, versions
 from .theme import stylesheet, palette
 from .capture_panel import CapturePanel
@@ -14,7 +15,8 @@ from .iap_worker import IapWorker
 from .serial_panel import SerialPanel
 from .log_panel import LogPanel
 from .tab_widget import TabWidget
-from .tabs.can_tab import CanTab
+from .tabs.can_tab import CanTab, BITRATE_VALUES
+from .tabs.analysis_tab import AnalysisTab
 from .tabs.canopen_tab import CanOpenTab
 from .tabs.quick_cmd_tab import QuickCmdTab
 from .tabs.filter_tab import FilterTab
@@ -49,7 +51,7 @@ class MainWindow(QWidget):
         event.accept()
 
     def _setup_ui(self):
-        self.setWindowTitle("Open-CanLink  ·  CAN 调试助手")
+        self.setWindowTitle(f"Open-CanLink v{APP_VERSION}  ·  CAN 调试助手")
         self.resize(1190, 730)
         self.setObjectName("workspace")
 
@@ -124,6 +126,8 @@ class MainWindow(QWidget):
         self.tab_widget.add_tab(self.filter_tab, "过滤器")
         self.canopen_tab = CanOpenTab()
         self.tab_widget.add_tab(self.canopen_tab, "CANopen")
+        self.analysis_tab = AnalysisTab()
+        self.tab_widget.add_tab(self.analysis_tab, "总线分析")
 
         splitter.addWidget(left_widget)
         splitter.addWidget(self.tab_widget)
@@ -191,6 +195,9 @@ class MainWindow(QWidget):
 
         self.can_tab.frame_received.connect(self.canopen_tab.receive)
         self.can_tab.bus_active.connect(self.canopen_tab.set_live)
+        self.can_tab.frame_received.connect(self.analysis_tab.receive)
+        self.can_tab.bus_active.connect(lambda enabled: self.analysis_tab.set_live(
+            enabled, BITRATE_VALUES[self.can_tab.combo_bitrate.currentText()]))
         self.can_tab.send_requested.connect(self.send_data)
         self.can_tab.add_to_quick_cmd.connect(self.quick_cmd_tab.add_from_can_tab)
         self.can_tab.running_changed.connect(self.quick_cmd_tab.set_connected)

@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QThread, QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QInputDialog
 
 from core.can_protocol import build_get_status
+from core.version import APP_VERSION
 from core.recording import Capture, export_csv
 from .tabs.can_tab import BITRATE_VALUES
 
@@ -76,7 +77,7 @@ class CapturePanel(QObject):
             device=asdict(info), port=self.window.serial_panel.get_port(),
             bitrate=BITRATE_VALUES[self.tab.combo_bitrate.currentText()],
             mode=self.tab.combo_mode.currentText(), filters=self.window.filter_tab.applied,
-            note=note, software="Open-CanLink 0.1.0 / capture 1",
+            note=note, software=f"Open-CanLink {APP_VERSION} / capture 1",
             timebase="USB batch receive epoch ns + monotonic ns, device uptime us"))
         self.last_file = str(path)
         self.manager.set_capture(self.capture)

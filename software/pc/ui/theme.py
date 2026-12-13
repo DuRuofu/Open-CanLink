@@ -42,13 +42,13 @@ QPushButton#primary:hover { background: #08695f; }
 QPushButton:pressed { background: #cdebe7; }
 QPushButton:disabled, QPushButton#primary:disabled {
     color: #8c9caf; background: #f3f6fa; border-color: #e1e8f0; }
-QTableWidget, QTextBrowser { background: #fff; border: 1px solid #dbe3ed; border-radius: 6px;
+QTableView, QTextBrowser { background: #fff; border: 1px solid #dbe3ed; border-radius: 6px;
     alternate-background-color: #f6f9fc; selection-background-color: #d6f3ee; selection-color: #0b504c; }
 QTextBrowser { padding: 2px; font-size: 12px; background: transparent; border: none; }
 QHeaderView::section { background: #eaf0f6; color: #486077; border: 0; padding: 7px 3px; font-weight: 600; }
 QTableWidget QPushButton { min-height: 16px; padding: 2px; }
 
-QTabBar::tab { padding: 18px 19px; font-weight: 600; color: #637790; border-bottom: 3px solid transparent; }
+QTabBar::tab { padding: 18px 15px; font-weight: 600; color: #637790; border-bottom: 3px solid transparent; }
 QTabBar::tab:selected { color: #07756b; border-bottom-color: #0b998b; }
 QTabBar::tab:hover { color: #07756b; }
 QProgressBar { color: #20354b; border: 0; background: #eaf0f6; text-align: center; min-height: 24px; }
