@@ -2,6 +2,7 @@
 Run with PYTHONPATH=../../pc and the desktop Python interpreter.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import csv
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Event
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,6 +24,20 @@ from core.serial_manager import SerialManager
 from ui.main_window import MainWindow
 
 
+def renew_sender(peer, stop, deadline):
+    """Only the isolated stimulus board uses this worker, never the GUI port."""
+    previous = time.monotonic()
+    longest = 0
+    while not stop.wait(.05):
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError("receiver loop failed to finish in time")
+        longest = max(longest, now - previous)
+        previous = now
+        cmd(peer, "heartbeat", rid=85)
+    return longest
+
+
 def run(peer, target, folder, rate, seconds):
     app = QApplication.instance() or QApplication([])
     app.setStyle("Fusion")
@@ -33,11 +49,16 @@ def run(peer, target, folder, rate, seconds):
     warnings = []
     QMessageBox.warning = lambda *args: warnings.append(args[2])
 
+    gui_gap = 0
+
     def wait(seconds):
+        nonlocal gui_gap
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            before = time.monotonic()
             app.processEvents()
             time.sleep(.001)
+            gui_gap = max(gui_gap, time.monotonic() - before)
 
     path = folder / "capture.sqlite"
     try:
@@ -63,34 +84,40 @@ def run(peer, target, folder, rate, seconds):
         cmd(peer, "periodic_start", id=0x321, ext=False, data=list(range(8)), period_ms=1, rid=85)
         started = time.monotonic()
         cpu = time.process_time()
-        previous = started
-        longest = 0
+        gui_gap = 0
         report = started + 60
         i = 0
-        while time.monotonic() - started < seconds:
-            now = time.monotonic()
-            longest = max(longest, now - previous)
-            previous = now
-            if now >= report:
-                print("elapsed", round(now-started), window.recording.capture.summary(),
-                      "max heartbeat gap ms", round(longest*1000, 1), flush=True)
-                report += 60
-            cmd(peer, "heartbeat", rid=85)
-            if i == 20:
-                tab.btn_pause.click()
-                tab.btn_clear_mon.click()
-                window.tab_widget.setCurrentWidget(wave)
-            if i == 45:
-                assert tab.table.rowCount() == 0
-                tab.btn_pause.click()
-            wait(.05)
-            i += 1
+        stop = Event()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(renew_sender, peer, stop, started + seconds + 1)
+            try:
+                while time.monotonic() - started < seconds:
+                    if worker.done():
+                        worker.result()
+                    now = time.monotonic()
+                    if now >= report:
+                        print("elapsed", round(now-started), window.recording.capture.summary(),
+                              "max GUI pump ms", round(gui_gap*1000, 1), flush=True)
+                        report += 60
+                    if i == 20:
+                        tab.btn_pause.click()
+                        tab.btn_clear_mon.click()
+                        window.tab_widget.setCurrentWidget(wave)
+                    if i == 45:
+                        assert tab.table.rowCount() == 0
+                        tab.btn_pause.click()
+                    wait(.05)
+                    i += 1
+            finally:
+                stop.set()
+                longest = worker.result()
         window.tab_widget.setCurrentWidget(analysis)
         fps, load = analysis.stats.window(time.monotonic())
         assert 900 < fps < 1100 and 10 < load < 28, (fps, load)
         cmd(peer, "periodic_stop_all", rid=86)
         elapsed = time.monotonic() - started
         print("CPU % of one core", round(100*(time.process_time()-cpu)/elapsed, 2),
+              "max GUI pump ms", round(gui_gap*1000, 1),
               "max heartbeat gap ms", round(longest*1000, 1), flush=True)
         manager.send('{"cmd":"get_status"}\n')
         wait(.3)

@@ -67,6 +67,10 @@ class DecoderTests(unittest.TestCase):
         self.assertIn(data[46], result)
         self.assertLess(len(result), 500)
         self.assertEqual(result, sorted(result))
+        # Two segments in one pixel must retain both sides of the gap.
+        split = [(i, 7, int(i >= 13)) for i in range(100)]
+        self.assertEqual(envelope(split, 0, 100, 2)[:4],
+                         [split[0], split[12], split[13], split[49]])
 
 
 class ViewerTests(unittest.TestCase):

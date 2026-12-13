@@ -77,17 +77,20 @@ def envelope(points, left, duration, pixels):
     if len(points) <= pixels * 3:
         return points
     result = []
-    start = 0
-    key = None
-    for i, (stamp, _, segment) in enumerate(points):
-        current = ((stamp - left) * pixels // duration, segment)
-        if current != key and i:
-            indices = range(start, i)
-            value = lambda j: points[j][1]
-            for j in sorted({start, min(indices, key=value), max(indices, key=value), i - 1}):
-                result.append(points[j])
-            start = i
-        key = current
+    start = low = high = 0
+    last_column = None
+    for i, (stamp, value, segment) in enumerate(points):
+        column = (stamp - left) * pixels // duration
+        if column != last_column or segment != points[start][2]:
+            if i:
+                for j in sorted({start, low, high, i - 1}):
+                    result.append(points[j])
+            start = low = high = i
+            last_column = column
+        elif value < points[low][1]:
+            low = i
+        elif value > points[high][1]:
+            high = i
     result.extend(points[start:])
     return result
 
