@@ -62,6 +62,36 @@ class StabilityTests(unittest.TestCase):
             m.disconnect()
             self.pump(lambda: not m.active)
 
+    def test_windows_capture_without_gui_events(self):
+        class Stream(Port):
+            in_waiting = 1
+
+            def read(self, size):
+                self.in_waiting -= 1
+                return b'{"type":"rx","id":1,"data":[],"dlc":0}\n'
+
+        port = Stream()
+        port.in_waiting = 0
+        m = SerialManager()
+        with tempfile.TemporaryDirectory() as tmp, patch("core.serial_manager.WINDOWS", True), \
+                patch("serial.Serial", return_value=port):
+            c = Capture(Path(tmp) / "test.sqlite", {})
+            try:
+                m.connect("COM12", 115200)
+                self.pump(lambda: m.is_connected)
+                m.set_capture(c)
+                port.in_waiting = 40
+                # Do not pump any GUI events until the worker has drained RX.
+                deadline = time.monotonic() + 1.5
+                while port.in_waiting and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertEqual(port.in_waiting, 0)
+            finally:
+                m.disconnect()
+                self.pump(lambda: not m.active)
+                c.close()
+            self.assertEqual((c.frames, c.dropped), (40, 0))
+
     def test_slow_write_and_stop_priority(self):
         entered, release = threading.Event(), threading.Event()
         class Slow(Port):

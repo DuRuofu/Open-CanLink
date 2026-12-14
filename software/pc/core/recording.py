@@ -3,15 +3,33 @@ import csv
 import json
 import queue
 import sqlite3
+import sys
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .can_protocol import LineBuffer, parse_rx
 
 FIELDS = ("host_ns", "monotonic_ns", "direction", "kind", "device_us", "seq",
           "can_id", "ext", "rtr", "dlc", "data_hex", "missing", "raw")
+
+
+@contextmanager
+def _recording_power():
+    """Request wakefulness only for the lifetime of the SQLite writer."""
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+    continuous, system_required = 0x80000000, 1
+    set_state = ctypes.windll.kernel32.SetThreadExecutionState
+    requested = set_state(continuous | system_required)
+    try:
+        yield
+    finally:
+        if requested:
+            set_state(continuous)
 
 
 class Capture:
@@ -120,7 +138,7 @@ class Capture:
         try:
             # Exclusive creation protects existing recordings and unrelated files.
             self.path.touch(exist_ok=False)
-            with closing(sqlite3.connect(self.path)) as db:
+            with _recording_power(), closing(sqlite3.connect(self.path)) as db:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")
                 db.execute("CREATE TABLE events(host_ns INTEGER,monotonic_ns INTEGER,direction TEXT,"

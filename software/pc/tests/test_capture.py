@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from core.recording import Capture, export_csv
 
@@ -101,6 +101,20 @@ class CaptureTests(unittest.TestCase):
             c.feed("in", frame(1))
             with self.assertRaisesRegex(OSError, "disk full"):
                 c.close()
+
+    def test_windows_recording_power_release(self):
+        kernel = Mock()
+        state = kernel.kernel32.SetThreadExecutionState
+        with patch("core.recording.sys.platform", "win32"), patch("ctypes.windll", kernel, create=True):
+            c = Capture(self.path, {})
+            state.assert_called_once_with(0x80000001)
+            c.close()
+            self.assertEqual(state.call_args_list, [call(0x80000001), call(0x80000000)])
+            state.reset_mock()
+            with patch("core.recording.sqlite3.connect", side_effect=sqlite3.OperationalError("locked")):
+                with self.assertRaisesRegex(OSError, "locked"):
+                    Capture(self.path.with_name("locked.sqlite"), {})
+            self.assertEqual(state.call_args_list, [call(0x80000001), call(0x80000000)])
 
     def test_recovery(self):
         program = """import os,sys,time

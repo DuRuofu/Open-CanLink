@@ -1,9 +1,12 @@
 """Serial Manager - 串口通信管理，线程安全"""
+import sys
 import threading
 import json
 from collections import deque
 from time import monotonic
 from PySide6.QtCore import QObject, Signal, QThread, Slot, QTimer
+
+WINDOWS = sys.platform == "win32"
 
 
 class SerialWorker(QObject):
@@ -39,11 +42,29 @@ class SerialWorker(QObject):
             )
             self.is_running = True
             self._read_error_count = 0
-            self.timer.start(5)
+            if WINDOWS:
+                # Windows timer delivery can pause during power transitions.
+                # Run on the serial QThread, independently of WM_TIMER.
+                QTimer.singleShot(0, self._serve_windows)
+            else:
+                self.timer.start(5)
             self.connected.emit()
         except Exception as e:
             self.error_occurred.emit(self.mailbox, f"串口打开失败: {str(e)}")
             self.close_serial()
+
+    @Slot()
+    def _serve_windows(self):
+        while self.is_running:
+            with self.mailbox.changed:
+                self.mailbox.changed.wait_for(
+                    lambda: self.mailbox.closed or self.mailbox.queue, timeout=.005)
+                closing = self.mailbox.closed
+            if closing:
+                self.close_serial()
+                return
+            self.write_next()
+            self.read_data()
 
     @Slot()
     def close_serial(self):
@@ -103,6 +124,7 @@ class Mailbox:
     """Only short queue operations share a lock. Serial I/O never holds it."""
     def __init__(self):
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
         self.queue = deque()
         self.closed = False
         self.capture = None
@@ -111,6 +133,7 @@ class Mailbox:
         with self.lock:
             self.closed = True
             self.queue.clear()
+            self.changed.notify()
 
     def put(self, data):
         try:
@@ -134,6 +157,7 @@ class Mailbox:
                 self.queue.appendleft((command, data, None))
             else:
                 self.queue.append((command, data, monotonic() + .1))
+            self.changed.notify()
             return True
 
     def pop(self):
@@ -185,8 +209,9 @@ class SerialManager(QObject):
         self._thread = QThread()
         self._worker = SerialWorker(self._mailbox)
         self._worker.moveToThread(self._thread)
-        self._write.connect(self._worker.write_next)
-        self._close.connect(self._worker.close_serial)
+        if not WINDOWS:
+            self._write.connect(self._worker.write_next)
+            self._close.connect(self._worker.close_serial)
         self._worker.connected.connect(self._on_connected)
         # Bound QObject slots marshal worker events to the GUI thread. A lambda
         # runs in the emitter thread and must never append to a QTextBrowser.
