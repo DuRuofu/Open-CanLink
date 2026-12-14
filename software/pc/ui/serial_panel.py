@@ -13,7 +13,8 @@ class SerialPanel(QWidget):
 
     def __init__(self):
         super().__init__()
-        self._preferred = ""
+        self._preferred = ("", "")
+        self._locations = {}
         self._setup_ui()
 
     def _setup_ui(self):
@@ -79,29 +80,38 @@ class SerialPanel(QWidget):
     def get_port(self):
         return self.combo_ports.currentData() or ""
 
-    def select_port(self, device):
-        self._preferred = device
-        self.combo_ports.setCurrentIndex(self.combo_ports.findData(device))
+    def get_location(self):
+        return self._locations.get(self.get_port(), "")
+
+    def select_port(self, device, location=None):
+        if location is None:
+            location = self._locations.get(device, "")
+        self._preferred = (device, location)
+        index = self.combo_ports.findData(device)
+        if self._locations.get(device, "") != location:
+            index = -1
+        self.combo_ports.setCurrentIndex(index)
 
     def _port_changed(self):
         if self.get_port():
-            self._preferred = self.get_port()
+            self._preferred = (self.get_port(), self.get_location())
         self.show_info()
         self.combo_ports.setToolTip(self.get_port())
         self.btn_connect.setEnabled(bool(self.get_port()))
 
     def set_port_list(self, ports):
-        current = self._preferred
+        current, location = self._preferred
         combo = self.combo_ports
         combo.clear()
+        self._locations = {p.device: getattr(p, "location", None) or "" for p in ports}
         for port in ports:
             device = port.device
             combo.addItem(display_name(port), device)
             combo.setItemData(combo.count() - 1, device, Qt.ItemDataRole.ToolTipRole)
         combo.setPlaceholderText("请选择设备" if ports else "未发现串口")
         if current:
-            # Never silently switch to a different board on refresh.
-            self.select_port(current)
+            # A reused COM number must be explicitly selected again.
+            self.select_port(current, location)
         elif ports:
             combo.setCurrentIndex(0)
 
@@ -113,9 +123,12 @@ class SerialPanel(QWidget):
 
     def save_settings(self):
         if self.get_port():
-            QSettings("open-can-link", "SerialPort").setValue("port", self.get_port())
+            settings = QSettings("open-can-link", "SerialPort")
+            settings.setValue("port", self.get_port())
+            settings.setValue("location", self.get_location())
 
     def restore_settings(self):
-        device = QSettings("open-can-link", "SerialPort").value("port", "")
+        settings = QSettings("open-can-link", "SerialPort")
+        device = settings.value("port", "")
         if device:
-            self.select_port(device)
+            self.select_port(device, settings.value("location", "") or "")

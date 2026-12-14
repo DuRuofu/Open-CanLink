@@ -8,7 +8,7 @@
 
 | 当前版本 | 主要功能 |
 | --- | --- |
-| [桌面上位机 v0.9.2](software/pc/README.md) | 明暗主题、总线分析、SQLite 录制、四路波形与回放、CANopen 对象字典和 SDO 读取 |
+| [桌面上位机 v0.9.4](software/pc/README.md) | 明暗主题、总线分析、SQLite 录制、四路波形与回放、CANopen 对象字典和 SDO 读取 |
 | [CH32 固件 v0.6.3](software/ch32/can_bridge/) | USB IAP、连接白灯短闪、只听模式、周期心跳保护、微秒接收时间与丢帧统计 |
 | [CH32 硬件 V1.0](hardware/ch32/v1.0/) | PCB、原理图、板卡模型和 Rev C 免螺丝外壳 |
 

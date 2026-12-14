@@ -69,10 +69,10 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([panel.combo_ports.itemText(i) for i in range(4)],
                          ["Open-CanLink · 114101", "Open-CanLink · 114301", "Open-CanLink · COM7", "COM9"])
         with patch("ui.serial_panel.QSettings") as settings:
-            settings.return_value.value.return_value = second.device
+            settings.return_value.value.side_effect = {"port": second.device}.get
             panel.restore_settings()
             panel.save_settings()
-            settings.return_value.setValue.assert_called_once_with("port", second.device)
+            settings.return_value.setValue.assert_any_call("port", second.device)
         panel.set_port_list([second, first])
         self.assertEqual(panel.combo_ports.toolTip(), second.device)
         with patch.object(manager, "connect") as connect:
@@ -90,7 +90,7 @@ class DesktopTests(unittest.TestCase):
             panel.restore_settings()
             self.assertEqual(panel.get_port(), "")
             self.assertFalse(panel.btn_connect.isEnabled())
-        window._iap = Mock(device=second.device, error=None, result=None)
+        window._iap = Mock(device=second.device, location=None, error=None, result=None)
         with patch("serial.tools.list_ports.comports", return_value=[first, second]):
             window._upgrade_finished()
         self.assertEqual(panel.get_port(), second.device)
@@ -145,6 +145,39 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(area.horizontalScrollBar().maximum(), 0)
         self.assertEqual(area.verticalScrollBar().maximum(), 0)
 
+    def test_reused_port_before_upgrade(self):
+        w = MainWindow(SerialManager(), LogManager())
+        self.addCleanup(w.close)
+        panel = w.serial_panel
+        def board(name, location):
+            return SimpleNamespace(device=name, location=location, vid=0x1a86, pid=0xfe0c)
+
+        original = board("COM7", "1-3.1")
+        swapped = [board("COM7", "1-3.3"), board("COM12", original.location)]
+        panel.set_port_list([original])
+        panel.select_port("COM7")
+        with patch("core.ch32_iap.comports", return_value=swapped), \
+                patch("ui.main_window.QMessageBox") as dialog, patch.object(w, "_start_upgrade") as start:
+            w._upgrade()
+            dialog.warning.assert_called_once()
+            dialog.assert_not_called()
+            start.assert_not_called()
+        saved = {}
+        with patch("ui.serial_panel.QSettings") as settings:
+            settings.return_value.setValue.side_effect = saved.__setitem__
+            settings.return_value.value.side_effect = saved.get
+            panel.save_settings()
+            self.assertEqual(saved, {"port": "COM7", "location": original.location})
+            panel.set_port_list(swapped)
+            self.assertFalse(panel.get_port())
+            panel.select_port("COM7")
+            self.assertEqual(panel.get_location(), "1-3.3")
+            panel.restore_settings()
+            self.assertFalse(panel.get_port())
+            panel.set_port_list([original])
+            self.assertEqual(panel.get_port(), "COM7")
+            self.assertEqual(panel.get_location(), original.location)
+
     def test_windows_iap_identity(self):
         from core import ch32_iap as iap
         def port(name, location):
@@ -160,6 +193,7 @@ class DesktopTests(unittest.TestCase):
             ports.return_value = [port("COM7", "1-3.3"), port("COM12", target.location)]
             with self.assertRaises(RuntimeError):
                 iap.upgrade(BUNDLED, "COM7", location=target.location)
+            self.assertEqual(iap.upgrade_target(None, target.location).device, "COM12")
             serial.assert_not_called()
             with patch.object(iap, "identify", return_value=("boot", {})):
                 iap.connect(target, "boot")

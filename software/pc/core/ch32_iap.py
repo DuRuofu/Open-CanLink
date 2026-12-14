@@ -35,6 +35,20 @@ def find_port(device=None, location=None):
     return matches[0]
 
 
+def upgrade_target(device, location):
+    # None means a CLI request with no prior selection. The GUI passes
+    # an empty string if the selected port had no location when listed.
+    target = find_port(device, location if not device else None)
+    if location is not None and (target.location or "") != location:
+        raise RuntimeError("串口对应的 USB 位置已变化，请刷新并重新选择设备")
+    if sys.platform == "win32":
+        # Identical boards have no serial number. A COM name can be reused.
+        if not target.location:
+            raise RuntimeError("无法确认 USB 物理位置，已取消升级")
+        find_port(location=target.location)
+    return target
+
+
 def query(port, command):
     port.write(b'{"cmd":"' + command.encode() + b'"}\n')
     end = time.monotonic() + 2
@@ -91,12 +105,7 @@ def upgrade(filename, device=None, progress=lambda percent, message: None, *, lo
         expected = versions(package)
         if expected[1] != "1.0":
             raise ValueError("升级包 PCB 版本不匹配")
-    target = find_port(device, location)
-    if sys.platform == "win32":
-        # Identical boards have no serial number. A COM name can be reused.
-        if not target.location:
-            raise RuntimeError("无法确认 USB 物理位置，已取消升级")
-        find_port(location=target.location)
+    target = upgrade_target(device, location)
     progress(0, "检查设备")
     port, mode, current = connect(target)
     if mode == "app":

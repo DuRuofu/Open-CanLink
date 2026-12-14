@@ -12,10 +12,12 @@ WINDOWS = sys.platform == "win32"
 class SerialWorker(QObject):
     """串口工作线程，负责底层串口通信"""
 
-    connected = Signal()
+    # Queued signals can outlive the worker. Identify the session without
+    # asking Qt for a wrapper around a QObject being destroyed on its thread.
+    connected = Signal(object)
     error_occurred = Signal(object, str)
-    data_received = Signal(str)
-    data_sent = Signal(str)
+    data_received = Signal(object, str)
+    data_sent = Signal(object, str)
 
     def __init__(self, mailbox):
         super().__init__()
@@ -48,7 +50,7 @@ class SerialWorker(QObject):
                 QTimer.singleShot(0, self._serve_windows)
             else:
                 self.timer.start(5)
-            self.connected.emit()
+            self.connected.emit(self.mailbox)
         except Exception as e:
             self.error_occurred.emit(self.mailbox, f"串口打开失败: {str(e)}")
             self.close_serial()
@@ -95,7 +97,7 @@ class SerialWorker(QObject):
             if self.serial_port.write(payload) != len(payload):
                 raise OSError("串口写入不完整")
             self.mailbox.record("out", data)
-            self.data_sent.emit(data.strip())
+            self.data_sent.emit(self.mailbox, data.strip())
         except Exception as exc:
             self.error_occurred.emit(self.mailbox, f"数据发送失败: {exc}")
             # A partial JSON command must never be joined to a later write.
@@ -110,7 +112,7 @@ class SerialWorker(QObject):
             if size:
                 data = self.serial_port.read(size)
                 self.mailbox.record("in", data)
-                self.data_received.emit(data.decode("utf-8", errors="ignore"))
+                self.data_received.emit(self.mailbox, data.decode("utf-8", errors="ignore"))
             self._read_error_count = 0
         except Exception as exc:
             self._read_error_count += 1
@@ -120,9 +122,13 @@ class SerialWorker(QObject):
                 self.close_serial()
 
 
+TX_COMMANDS = ("send", "periodic_start", "heartbeat")
+
+
 class Mailbox:
     """Only short queue operations share a lock. Serial I/O never holds it."""
-    def __init__(self):
+    def __init__(self, replaying=False):
+        self.replaying = replaying
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
         self.queue = deque()
@@ -135,13 +141,20 @@ class Mailbox:
             self.queue.clear()
             self.changed.notify()
 
+    def set_replay(self, active):
+        # Serialize with put/pop, leaving stop commands and queries intact.
+        with self.lock:
+            self.replaying = active
+            if active:
+                self.queue = deque(item for item in self.queue if item[0] not in TX_COMMANDS)
+
     def put(self, data):
         try:
             command = json.loads(data).get("cmd")
         except (ValueError, AttributeError):
             return False
         with self.lock:
-            if self.closed:
+            if self.closed or (self.replaying and command in TX_COMMANDS):
                 return False
             if command == "can_stop":
                 self.queue.clear()
@@ -189,6 +202,7 @@ class SerialManager(QObject):
         self._worker = None
         self._log_manager = None
         self._thread = None
+        self._replaying = False
         self._is_connected = False
         self._closing = False
         self._partial_log = ""
@@ -205,7 +219,7 @@ class SerialManager(QObject):
         if self.active:
             return False
         self._closing = False
-        self._mailbox = Mailbox()
+        self._mailbox = Mailbox(self._replaying)
         self._thread = QThread()
         self._worker = SerialWorker(self._mailbox)
         self._worker.moveToThread(self._thread)
@@ -235,6 +249,11 @@ class SerialManager(QObject):
             self._mailbox.stop()
             self._close.emit()
 
+    def set_replay(self, active):
+        self._replaying = active
+        if self.active:
+            self._mailbox.set_replay(active)
+
     def set_capture(self, capture):
         if self.active:
             with self._mailbox.lock:
@@ -250,9 +269,9 @@ class SerialManager(QObject):
         self._write.emit()
         return True
 
-    @Slot()
-    def _on_connected(self):
-        if self.sender() is self._worker and not self._closing:
+    @Slot(object)
+    def _on_connected(self, mailbox):
+        if mailbox is self._mailbox and not self._closing:
             self._is_connected = True
             self.connected.emit()
 
@@ -260,8 +279,10 @@ class SerialManager(QObject):
     def _finished(self):
         if self.sender() is not self._thread:
             return
+        # finished is emitted before deferred worker deletion completes.
+        self._thread.wait()
         self._thread.deleteLater()
-        self._thread = self._worker = None
+        self._thread = self._worker = self._mailbox = None
         self._is_connected = self._closing = False
         self.disconnected.emit()
 
@@ -273,9 +294,9 @@ class SerialManager(QObject):
             if self._log_manager:
                 self._log_manager.error(msg)
 
-    @Slot(str)
-    def _on_data_received(self, data):
-        if self.sender() is not self._worker:
+    @Slot(object, str)
+    def _on_data_received(self, mailbox, data):
+        if mailbox is not self._mailbox:
             return
         log_manager = self._log_manager
         self.data_received.emit(data)
@@ -288,9 +309,9 @@ class SerialManager(QObject):
                 if not line.startswith('{"type":"response","cmd":"heartbeat",') or '"status":"ok"' not in line:
                     log_manager.recv(line + "\n")
 
-    @Slot(str)
-    def _on_sent(self, data):
-        if self.sender() is not self._worker:
+    @Slot(object, str)
+    def _on_sent(self, mailbox, data):
+        if mailbox is not self._mailbox:
             return
         log_manager = self._log_manager
         self.data_sent.emit(data)

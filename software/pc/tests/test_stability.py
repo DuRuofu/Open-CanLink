@@ -47,6 +47,26 @@ class StabilityTests(unittest.TestCase):
             time.sleep(.002)
         self.assertTrue(condition())
 
+    def test_previous_session_signals_ignored(self):
+        m = SerialManager()
+        old, current = Mailbox(), Mailbox()
+        m._mailbox = current
+        events = []
+        m.connected.connect(lambda: events.append("connected"))
+        m.data_received.connect(events.append)
+        m.data_sent.connect(events.append)
+        m.error_occurred.connect(events.append)
+        m._on_connected(old)
+        m._on_data_received(old, "old RX")
+        m._on_sent(old, "old TX")
+        m._on_error(old, "old error")
+        self.assertFalse(m.is_connected)
+        self.assertEqual(events, [])
+        m._on_connected(current)
+        m._on_data_received(current, "RX")
+        m._on_sent(current, "TX")
+        self.assertEqual(events, ["connected", "RX", "TX"])
+
     def test_open_failure_and_reconnect(self):
         m = SerialManager()
         errors = []
@@ -118,6 +138,50 @@ class StabilityTests(unittest.TestCase):
                 m.disconnect()
                 self.pump(lambda: not m.active)
             self.assertEqual(p.writer, p.closed_on)
+
+    def test_replay_cancels_queued_tx(self):
+        for windows in (False, True):
+            entered, release = threading.Event(), threading.Event()
+
+            class Slow(Port):
+                def write(self, data):
+                    entered.set()
+                    release.wait(1)
+                    return super().write(data)
+
+            port, m = Slow(), SerialManager()
+            with self.subTest(windows=windows), patch("core.serial_manager.WINDOWS", windows), \
+                    patch("serial.Serial", return_value=port):
+                try:
+                    m.connect("test", 115200)
+                    self.pump(lambda: m.is_connected)
+                    m.send('{"cmd":"get_info"}')
+                    self.assertTrue(entered.wait(.5))
+                    commands = [json.dumps({"cmd": c}) for c in ("send", "periodic_start", "heartbeat")]
+                    for line in commands:
+                        self.assertTrue(m.send(line))
+                    m.send('{"cmd":"get_status"}')
+                    m.set_replay(True)
+                    for line in commands:
+                        self.assertFalse(m.send(line))
+                    self.assertTrue(m.send('{"cmd":"periodic_stop_all"}'))
+                    release.set()
+                    self.pump(lambda: len(port.writes) >= 3)
+                    self.assertEqual(port.writes, ["get_info", "periodic_stop_all", "get_status"])
+                    m.disconnect()
+                    self.pump(lambda: not m.active)
+                    port.is_open = True
+                    m.connect("test", 115200)
+                    self.pump(lambda: m.is_connected)
+                    self.assertFalse(m.send(commands[0]))
+                    m.set_replay(False)
+                    self.assertTrue(m.send(commands[0]))
+                    self.pump(lambda: len(port.writes) == 4)
+                    self.assertEqual(port.writes[-1], "send")
+                finally:
+                    release.set()
+                    m.disconnect()
+                    self.pump(lambda: not m.active)
 
     def test_expired_frame_and_partial_write(self):
         class Short(Port):
@@ -299,6 +363,7 @@ class StabilityTests(unittest.TestCase):
             send.assert_called_once()
             send.reset_mock()
             w.waveform_tab.replay_changed.emit(True)
+            self.assertTrue(w._serial_manager._replaying)
             q.table.cellWidget(row, 4).click()
             t.btn_send.click()
             send.assert_not_called()

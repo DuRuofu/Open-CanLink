@@ -208,6 +208,7 @@ class MainWindow(QWidget):
         self.can_tab.frame_received.connect(self.canopen_tab.receive)
         self.can_tab.bus_active.connect(self.canopen_tab.set_live)
         self.can_tab.frame_received.connect(self.waveform_tab.receive)
+        self.waveform_tab.replay_changed.connect(self._serial_manager.set_replay)
         self.waveform_tab.replay_changed.connect(self.can_tab.set_replay)
         self.can_tab.bus_active.connect(self.waveform_tab.set_live)
         self.analysis_tab.view.doubleClicked.connect(self._plot_byte)
@@ -235,13 +236,14 @@ class MainWindow(QWidget):
         self.serial_panel.set_port_list(available_ports())
 
     def _upgrade(self):
-        from core.ch32_iap import find_port
+        from core.ch32_iap import upgrade_target
 
         device = self.serial_panel.get_port()
         if not device or self._iap is not None:
             return
         try:
-            location = find_port(device).location
+            location = self.serial_panel.get_location()
+            upgrade_target(device, location)
         except RuntimeError as exc:
             QMessageBox.warning(self, "CH32 固件升级", str(exc))
             return
@@ -303,7 +305,7 @@ class MainWindow(QWidget):
         panel.setEnabled(True)
         panel.iap_progress.hide()
         self.refresh_ports()
-        panel.select_port(worker.device)
+        panel.select_port(worker.device, worker.location or "")
         self._status("未连接")
         if worker.result:
             result = worker.result
