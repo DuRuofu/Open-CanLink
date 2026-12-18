@@ -15,10 +15,12 @@ board = Part.read(str(root/'open-can-link-ch32v203-v2.0.step'))
 xy_loss = .003
 bottom, floor, seam, roof, top = -3.76, -2.92, 1.95, 11.76, 12.90
 front, tail = -1.42, 67.50
-inside, rail, fit, bite = 16.22, 17.24, .13, .36
-lip, outside = rail+fit, 18.42
+inside, rail, fit, bite = 16.22, 17.62, .09, .56
+lip, outside = rail+fit, 19.02
 switches = (32.893, 51.689)
-leds = ((4.064,24.003),(8.151,24.585),(11.897,24.585))
+# Actual LED centres below, equal pitch at the viewing face.
+leds = ((4.064,24.008),(8.151,24.585),(11.897,24.585))
+ports = ((4.10,24.585,1.60),(8.00,24.585,1.18),(11.90,24.585,1.18))
 window = .32
 
 def box(x,X,y,Y,z,Z):
@@ -58,6 +60,10 @@ recess=usb_round(-4,-.76,6.88,-.96,7.32,1.7)
 usb=usb_round(-4,1.6,4.82,1.26,5.12,1.49,True)
 base=base.fuse(box(-1.14,-.145,8,24,-1.6,seam)).cut(recess).cut(usb)
 lid=lid.fuse(box(-1.14,.76,8,24,seam,8.1)).cut(recess).cut(usb)
+# Support the back of the USB bezel during upside-down printing.
+# The ramp is above both the cable relief and socket opening.
+wedge = [V(x,8,z) for x,z in [(-.44,8.08),(.76,8.08),(-.44,9.38)]]
+lid = lid.fuse(Part.Face(Part.makePolygon(wedge+[wedge[0]])).extrude(V(0,16,0)))
 # Additional clearance above the isolated supply and the BOOT jumper.
 lid=lid.cut(box(31.7,44.5,23.45,30.55,11.4,12.06))
 lid=lid.cut(box(18.95,25,1.45,5.15,11.4,12.06))
@@ -73,7 +79,12 @@ for x in (3,62):
         if x==62 and y==3:
             post = post.common(box(x-.61,x+.61,y-2,y+2,-1,2))
         base = base.fuse(post)
+        # Tie the seat and PCB hold-down to the adjacent end wall.
+        # Only the short locating tip enters the PCB mounting hole.
+        a,b = (-.50,3) if x==3 else (62,65.52)
+        base = base.fuse(box(a,b,y-1.18,y+1.18,floor-.05,0))
         lid = lid.fuse(pin(x,y,1.85,1.79,roof+.05))
+        lid = lid.fuse(box(a,b,y-1.18,y+1.18,seam+.10,roof+.05))
 
 clips = []
 for side in (-1,1):
@@ -88,36 +99,55 @@ for side in (-1,1):
         clips.append((side,clip))
         base = base.fuse(clip)
     # Rails are interrupted at the four PCB springs and the side controls.
-    runs = [(4.6,6.42,()),(11.58,55.22,(17,49)),(60.38,61.5,())]
+    runs = [(11.58,55.22,(17,49))]
     if side<0:
-        runs = [(4.6,6.42,()),(11.58,27.35,(17,)),(38.42,46.16,(42.3,)),(61.58,62.50,())]
+        runs = [(11.58,29.8,(17,)),(35.95,48.6,(42.3,))]
     for a,b,centres in runs:
-        guide = strip(a,b,side,[(inside,1.84),(rail,1.84),(rail,4.19),
-                                (rail-.38,4.58),(inside,4.58)])
+        # Broad detent on an unbroken lid wall. The long entry ramp
+        # opens the wall gradually; a shallow return flank resists lift.
+        guide = strip(a,b,side,[(inside,1.84),(rail,1.84),(rail,4.61),
+                                (rail-.60,5.27),(inside,5.27)])
         for x in centres:
-            guide = guide.cut(strip(x-3.55,x+3.55,side,[(rail+.2,2.04),
-                (rail-.53,2.77),(rail-.53,3.25),(rail+.2,3.52)]))
-            lid = lid.fuse(strip(x-3.22,x+3.22,side,[(lip+.08,2.10),
-                (rail-bite,2.84),(rail-bite,3.22),(lip+.08,3.44)]))
+            guide = guide.cut(strip(x-4.45,x+4.45,side,[(rail+.12,2.01),
+                (rail-.69,2.91),(rail-.69,3.54),(rail+.12,4.07)]))
+            lid = lid.fuse(strip(x-4.22,x+4.22,side,[(lip+.09,2.06),
+                (rail-bite,3.02),(rail-bite,3.54),(lip+.09,4.01)]))
+        # Broad wall keys nest in the long rails, away from PCB springs.
+        if a < 24 < b:
+            guide = guide.cut(box(23.7,27.7,*span(side,16,18),1.7,6))
         base = base.fuse(guide)
-    # Closed ends constrain longitudinal play.
-    end = 62.58 if side<0 else 61.58
-    for a,b in ((3.3,4.52),(end,end+.75)):
-        lid = lid.fuse(box(a,b,*span(side,16.36,lip+.17),seam,roof+.1))
+    lid = lid.fuse(box(23.78,27.62,*span(side,16.36,lip+.17),seam,roof+.1))
     base = base.cut(strip(21,27,side,[(outside+.2,.74),(outside-.85,1.55),
                                       (outside-.85,2.25),(outside+.2,2.25)]))
-# Finger scallops intercept the seam. Levers sweep along X in either position.
+# Open at the seam so the lid can descend over either switch position.
+# A small bevel at the outside guides tweezer tips.
 for x in switches:
-    relief = strip(x-5.20,x+4.64,-1,[(19.2,-1.75),(16.31,1.18),
-                                      (16.31,4.5),(19.2,7.43)])
-    base = base.cut(relief)
-    lid = lid.cut(relief)
-    lid = lid.cut(box(x-2.36,x+2.36,-4,.12,1,3.97))
+    slot = box(x-2.28,x+2.28,-4,.12,1,3.44)
+    lid = lid.cut(slot)
+    edges=[e for e in lid.Edges if abs(e.CenterOfMass.y-(16-outside))<.001
+           and abs(e.CenterOfMass.x-x)<2.30 and 2<e.CenterOfMass.z<3.45]
+    assert len(edges)==3
+    lid = lid.makeChamfer(.24,edges)
 
-# Separate light wells stop light from spilling into the adjacent indicator.
-for x,y in leds:
-    lid = lid.fuse(pin(x,y,2.10,2.86,roof+.05))
-    lid = lid.cut(pin(x,y,1.27,2.5,top-window))
+# Offset the bores gradually along their length. Skirts extend below
+# the LED tops and clear the adjacent resistors.
+def tube(x,y,r,X,Y,R,z,Z):
+    return Part.makeLoft([Part.Wire([Part.makeCircle(rad,V(cx,cy,h))])
+                          for cx,cy,rad,h in [(x,y,r,z),(X,Y,R,Z)]],True,True)
+
+for i,((x,y),(X,Y,r)) in enumerate(zip(leds,ports)):
+    if i:
+        lid = lid.fuse(pin(X,Y,1.84,2.36,roof+.05))
+    else:
+        lid = lid.fuse(pin(x,y,2.46,1.87,2.84))
+        lid = lid.fuse(tube(x,y,2.46,X,Y,r+.76,2.84,roof+.05))
+# One continuous light baffle anchored to the USB end wall.
+lid = lid.fuse(box(-.48,12.12,23.65,25.47,2.55,roof+.05))
+for i,((x,y),(X,Y,r)) in enumerate(zip(leds,ports)):
+    if not i:
+        lid = lid.cut(pin(x,y,1.80,1.55,2.85))
+        lid = lid.cut(tube(x,y,1.80,X,Y,r,2.85,roof))
+    lid = lid.cut(pin(X,Y,r,1.55 if i else roof,top-window))
 
 # Stroke lettering. All details are recessed in the print bed face.
 letters = {
@@ -147,16 +177,16 @@ def mark(text,cx,cy,h,angle=0):
                 cut.translate(V(x,y,0))
                 lid=lid.cut(cut)
 mark('CANLINK',32.6,16,4.1)
-for (x,y),key in zip(leds,'SRT'):
+for (x,y,r),key in zip(ports,'SRT'):
     mark(key,x,20.6,1.95)
 for y,key in zip((10.92,16,21.08),'LHG'):
     mark(key,63.6,y,2.9,90)
 mark('MODE',switches[0],1.85,2.25)
 mark('120R',switches[1],1.85,2.25)
 diffuser=lid.removeSplitter()
-for x,y in leds:
-    lid=lid.cut(pin(x,y,1.27,roof-.2,top+.2))
-    lid=lid.cut(Part.makeCone(1.27,1.60,.35,V(x,y,top-.34)))
+for x,y,r in ports:
+    lid=lid.cut(pin(x,y,r,top-window-.1,top+.2))
+    lid=lid.cut(Part.makeCone(r,r+.21,.22,V(x,y,top-.21)))
 base,lid=base.removeSplitter(),lid.removeSplitter()
 checks=[('board',board),('USB plug',box(-18,-.94,9.95,22.05,-.12,6.48)),
         ('CAN plug',box(67.53,82,5,27,-2,13)),
@@ -171,7 +201,7 @@ for name,shape in [('base',base),('lid',lid),('diffuser',diffuser)]:
         assert abs(vol)<.0001,(name,tag,vol)
     if name!='base':
         assert abs(base.common(shape).Volume)<.0001
-for x,y in leds:
+for x,y,r in ports:
     assert diffuser.isInside(V(x,y,top-.31),1e-6,False)
     assert not lid.isInside(V(x,y,top-.15),1e-6,False)
 
