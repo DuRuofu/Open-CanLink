@@ -9,7 +9,11 @@
 #define APP 0x08004000u
 #define META 0x0800f000u
 #define PAGE 4096u
+#ifdef PCB_V2
+#define MAGIC 0x324c434fu  /* OCL2 */
+#else
 #define MAGIC 0x314c434fu  /* OCL1, CH32V203C8 bridge at offset 0x4000 */
+#endif
 #define CHUNK 512u
 typedef struct { uint32_t magic, size, crc; } header_t;
 #define RECORD ((const volatile header_t *)META)
@@ -46,11 +50,16 @@ void boot_dispatch(void)
 {
     int stay = IAP_REQUEST[0] == IAP_KEY && IAP_REQUEST[1] == ~IAP_KEY;
     IAP_REQUEST[0] = IAP_REQUEST[1] = 0;
+#ifdef PCB_V2
+    /* SW3 selects a mode, never force IAP based on its position. */
+    if (!stay && valid(*RECORD))
+#else
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
     GPIO_InitTypeDef key = {.GPIO_Pin = GPIO_Pin_4, .GPIO_Mode = GPIO_Mode_IPU};
     GPIO_Init(GPIOB, &key);
     for (volatile int i = 0; i < 500; ++i) {}
     if (!stay && GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_4) && valid(*RECORD))
+#endif
         ((void (*)(void))(APP - FLASH_BASE))();
     SystemInit();
 }
@@ -114,7 +123,11 @@ static void process(char *line, unsigned n)
     int ok = 0;
     int finish = !strcmp(line, "commit");
     if (!strcmp(line, "{\"cmd\":\"get_info\"}")) {
+#ifdef PCB_V2
+        reply("{\"type\":\"info\",\"firmware\":\"ocl-v203-iap\",\"version\":\"2\",\"hw_version\":\"2.0\"}\n");
+#else
         reply("{\"type\":\"info\",\"firmware\":\"ocl-v203-iap\",\"version\":\"1\"}\n");
+#endif
         return;
     }
     if (finish) {

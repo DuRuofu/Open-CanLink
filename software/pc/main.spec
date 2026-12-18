@@ -4,9 +4,10 @@ from pathlib import Path
 
 sys.path.insert(0, SPECPATH)
 from core.version import APP_VERSION
-from core.firmware import BUNDLED, versions
+from core.firmware import BUNDLED, BUNDLED_V2, versions
 
 versions(BUNDLED.read_bytes())
+versions(BUNDLED_V2.read_bytes())
 name = "Open-CanLink"
 mac = sys.platform == "darwin"
 version = None
@@ -24,7 +25,7 @@ if sys.platform == "win32":
             ])]),
             vi.VarFileInfo([vi.VarStruct("Translation", [1033, 1200])]),
         ])
-a = Analysis(["main.py"], datas=[("examples/waveform-demo.json", "examples"), ("pyproject.toml", "."), ("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware")])
+a = Analysis(["main.py"], datas=[("examples/waveform-demo.json", "examples"), ("pyproject.toml", "."), ("logo.png", "."), ("ui/chevron.svg", "ui"), (str(BUNDLED), "firmware"), (str(BUNDLED_V2), "firmware")])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [] if mac else a.binaries, [] if mac else a.datas,
           exclude_binaries=mac, name=name, console=False, upx=False,

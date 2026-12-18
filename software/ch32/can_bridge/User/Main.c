@@ -6,12 +6,15 @@
  *
  * Hardware:
  *   CH32V203C8T6 @ 96MHz
- *   CAN1 Remap1: PB9=TX, PB8=RX, PA2=STB (TJA1051)
+ *   CAN1 Remap1: PB9=TX, PB8=RX, PA2=STB (V1 TJA1051T / V2 isolated CA-IF1051HS)
  *   USB CDC: PA11=D-, PA12=D+ (WCH USBLIB)
  *   Debug UART: PA9=TX (USART1, 115200)
- *   WS2812 LED: PA7 (TIM3 CH2 + DMA)
+ *   WS2812 LED: V1 PA7 / V2 PA8
  */
 
+#ifdef PCB_V2
+#include "board_v2.h"
+#endif
 #include "version.h"
 #include "debug.h"
 #include "iap.h"
@@ -76,13 +79,18 @@ static void update_led(uint32_t now)
 
     if (now - flash_start >= 300) flashing = false;
     if (st.bus_off) led_grb = WS2812_RED;
+#ifndef PCB_V2
     else if (!GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_4)) led_grb = 0x101010;
+#endif
     else if (flashing) led_grb = 0x282828; /* one white connection pulse */
     else if (testing) led_grb = rgb[step];
     else if (st.state == CAN_STATE_STOPPED) led_grb = WS2812_BLUE;
     else if (active && now - activity_start < 90) led_grb = 0x101010;
     else if (st.state == CAN_STATE_LISTEN) led_grb = 0x100010; /* cyan */
     else led_grb = WS2812_GREEN;
+#ifdef PCB_V2
+    board_tick(now, testing, step);
+#endif
     ws2812_set_packed(led_grb);
     ws2812_update();
 }
@@ -105,7 +113,11 @@ int main(void)
     printf("\r\n");
     printf("=============================================\r\n");
     printf("  open-can-link Bridge Firmware v" BRIDGE_VERSION " PCB v" PCB_VERSION "\r\n");
+#ifdef PCB_V2
+    printf("  HW: " BRIDGE_HW "\r\n");
+#else
     printf("  HW: CH32V203C8T6 + TJA1051T\r\n");
+#endif
     printf("  F_CPU: %u Hz\r\n", (unsigned int)SystemCoreClock);
     printf("=============================================\r\n");
 
@@ -118,8 +130,12 @@ int main(void)
 
     /* CAN: PB9=TX, PB8=RX, PA2=STB, 500kbps default */
     can_driver_init(GPIO_Pin_9, GPIO_Pin_8, GPIO_Pin_2, 500000);
+#ifdef PCB_V2
+    board_init();
+#else
     GPIO_InitTypeDef key = { .GPIO_Pin = GPIO_Pin_4, .GPIO_Mode = GPIO_Mode_IPU };
     GPIO_Init(GPIOB, &key);
+#endif
     command_handler_init();
 
     /* ── 3. System tick (100μs → 1ms) ── */

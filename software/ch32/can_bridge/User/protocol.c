@@ -5,6 +5,9 @@
  * Uses minimal, stack-based JSON parsing (no heap allocation, no cJSON dependency).
  */
 
+#ifdef PCB_V2
+#include "board_v2.h"
+#endif
 #include "version.h"
 #include <string.h>
 #include <stdio.h>
@@ -291,8 +294,18 @@ int protocol_build_info(const char *firmware, const char *version,
 {
     return json_format(out, max_len,
         "{\"type\":\"info\",\"firmware\":\"%s\",\"version\":\"%s\","
-        "\"hw\":\"%s\",\"hw_version\":\"" PCB_VERSION "\",\"clock\":\"%s\",\"periodic_v2\":true,\"listen_only\":true,\"rx_stats\":true,\"filter_rid\":true}\n",
+#ifdef PCB_V2
+        "\"hw\":\"%s\",\"hw_version\":\"%s\","
+        "\"board_adc\":%d,\"mode_sw\":%u,"
+#else
+        "\"hw\":\"%s\",\"hw_version\":\"" PCB_VERSION "\","
+#endif
+        "\"clock\":\"%s\",\"periodic_v2\":true,\"listen_only\":true,\"rx_stats\":true,\"filter_rid\":true}\n",
         firmware ? firmware : "unknown",
         version ? version : "0.0.0",
-        hw ? hw : "unknown", clock);
+        hw ? hw : "unknown",
+#ifdef PCB_V2
+        board_v2_detected() ? PCB_VERSION : "unknown", board_adc, board_mode,
+#endif
+        clock);
 }

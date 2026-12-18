@@ -1,12 +1,4 @@
-/*
- * ws2812.h - WS2812/WS2812B LED driver via TIM3 PWM + DMA (PA7)
- *
- * Uses TIM3 channel 2 at 800 kHz.
- * Color order: G-R-B (WS2812 native encoding).
- *
- * Hardware: PA7 = TIM3_CH2, single pixel.
- */
-
+/* V1 PA7 TIM3_CH2, V2 PA8 TIM1_CH1. 800 kHz GRB using DMA. */
 #ifndef WS2812_H
 #define WS2812_H
 

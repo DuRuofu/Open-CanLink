@@ -8,7 +8,7 @@ from PySide6.QtGui import QActionGroup
 
 from core.usb_ports import CDC_BAUDRATE, available_ports
 from core.version import APP_VERSION
-from core.firmware import BUNDLED, versions
+from core.firmware import BUNDLED, BUNDLED_V2, BOARDS, versions
 from .theme import stylesheet, palette
 from .capture_panel import CapturePanel
 from .iap_worker import IapWorker
@@ -179,7 +179,7 @@ class MainWindow(QWidget):
 
     def _tools_opened(self):
         info = self.serial_panel.info
-        allowed = not info or info.firmware == "ocl-v203-iap" or info.hw == "CH32V203+TJA1051T"
+        allowed = not info or info.firmware == "ocl-v203-iap" or info.hw in {hw for _, hw in BOARDS.values()}
         idle = not self._serial_manager.active or self._serial_manager.is_connected
         self.upgrade_action.setEnabled(allowed and idle and not self._iap and not self._disconnecting)
         self.upgrade_action.setText("CH32 固件升级…" if allowed else "CH32 固件升级（设备不匹配）")
@@ -249,7 +249,8 @@ class MainWindow(QWidget):
             return
         panel = self.serial_panel
         try:
-            version, pcb = versions(BUNDLED.read_bytes())
+            image = BUNDLED_V2 if panel.info and panel.info.hw_version == "2.0" else BUNDLED
+            version, pcb = versions(image.read_bytes())
         except (OSError, ValueError):
             version = pcb = ""
         prompt = QMessageBox(self)
@@ -258,7 +259,7 @@ class MainWindow(QWidget):
         info = panel.info
         current = f"设备 v{info.version}" if info and info.hw else "等待设备确认"
         prompt.setInformativeText(f"{current}    ·    内置 v{version or '不可用'}\n"
-                                  "适用 CH32V203C8 / PCB V1.0。升级会停止 CAN，请保持 USB 连接。")
+                                  f"适用 CH32V203C8 / PCB V{pcb}。升级会停止 CAN，请保持 USB 连接。")
         bundled = prompt.addButton("使用内置固件", QMessageBox.ButtonRole.AcceptRole)
         bundled.setEnabled(bool(version) and (not info or not info.hw_version or info.hw_version == pcb))
         local = prompt.addButton("选择文件…", QMessageBox.ButtonRole.ActionRole)
@@ -266,7 +267,7 @@ class MainWindow(QWidget):
         prompt.setDefaultButton(cancel)
         prompt.exec()
         if prompt.clickedButton() == bundled:
-            filename = str(BUNDLED)
+            filename = str(image)
         elif prompt.clickedButton() == local:
             filename, _ = QFileDialog.getOpenFileName(
                 self, "选择 CH32V203C8 升级包", "", "CH32 固件 (*.iap)")
@@ -380,7 +381,7 @@ class MainWindow(QWidget):
             for tab in [self.can_tab, self.quick_cmd_tab, self.filter_tab]:
                 tab.set_connected(False)
             return
-        if info.firmware != "open-can-link" or info.hw not in ("CH32V203+TJA1051T", "ESP32-S3+TJA1051"):
+        if info.firmware != "open-can-link" or info.hw not in {hw for _, hw in BOARDS.values()} | {"ESP32-S3+TJA1051"}:
             self._status("未识别设备")
             for tab in [self.can_tab, self.quick_cmd_tab, self.filter_tab]:
                 tab.set_connected(False)

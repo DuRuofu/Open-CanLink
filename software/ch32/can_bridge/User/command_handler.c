@@ -7,6 +7,9 @@
  *   - get_info reports CH32V203 hardware
  */
 
+#ifdef PCB_V2
+#include "board_v2.h"
+#endif
 #include "version.h"
 #include "irq_guard.h"
 #include "ws2812.h"
@@ -106,6 +109,9 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 
     case CMD_CAN_START:
     case CMD_CAN_LISTEN:
+#ifdef PCB_V2
+        if (!board_v2_detected()) { errmsg = "Check PCB ID divider"; break; }
+#endif
         ok = can_driver_start(cmd->cmd == CMD_CAN_LISTEN);
         if (!ok) errmsg = "Start failed: stop CAN before switching mode";
         break;
@@ -264,15 +270,24 @@ int command_handler_process(const parsed_cmd_t *cmd, char *out, size_t max_len)
 
     case CMD_GET_LED: {
         extern uint32_t led_grb;
+#ifdef PCB_V2
+        return json_format(out, max_len,
+            "{\"type\":\"led\",\"grb\":%lu,\"pa8_grb\":%ld,\"dma_done\":%u,\"dma_error\":%u,"
+            "\"tx_led\":%u,\"rx_led\":%u,\"standby\":%u}\n",
+            (unsigned long)led_grb, (long)ws2812_readback(), !!DMA_GetFlagStatus(DMA1_FLAG_TC5),
+            !!DMA_GetFlagStatus(DMA1_FLAG_TE5), !(GPIOB->INDR & GPIO_Pin_12),
+            !(GPIOB->INDR & GPIO_Pin_13), !!(GPIOA->INDR & GPIO_Pin_2));
+#else
         return json_format(out, max_len,
             "{\"type\":\"led\",\"grb\":%lu,\"pa7_grb\":%ld,\"dma_done\":%u,\"dma_error\":%u}\n",
             (unsigned long)led_grb, (long)ws2812_readback(), !!DMA_GetFlagStatus(DMA1_FLAG_TC3),
             !!DMA_GetFlagStatus(DMA1_FLAG_TE3));
+#endif
     }
 
     case CMD_GET_INFO:
         return protocol_build_info("open-can-link", BRIDGE_VERSION,
-                                    "CH32V203+TJA1051T", bridge_clock, out, max_len);
+                                    BRIDGE_HW, bridge_clock, out, max_len);
 
     default:
         ok     = false;

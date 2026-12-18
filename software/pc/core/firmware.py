@@ -5,6 +5,9 @@ import zlib
 from pathlib import Path
 
 BUNDLED = Path(__file__).resolve().parents[1] / "firmware" / "can_bridge.iap"
+BUNDLED_V2 = BUNDLED.with_name("can_bridge_v2.iap")
+BOARDS = {b"OCL1": ("1.0", "CH32V203+TJA1051T"),
+          b"OCL2": ("2.0", "CH32V203+CA-IF1051HS")}
 HEADER = struct.Struct("<4sII")
 WORD = struct.Struct("<I")
 CHUNK = 512
@@ -15,7 +18,7 @@ def validate(package):
         raise ValueError("升级包不完整")
     magic, size, crc = HEADER.unpack_from(package)
     app = package[HEADER.size:]
-    if (magic != b"OCL1" or size != len(app) or not CHUNK <= size <= 44 * 1024
+    if (magic not in BOARDS or size != len(app) or not CHUNK <= size <= 44 * 1024
             or size % 4 or WORD.unpack_from(app, 4)[0] != 0x4000):
         raise ValueError("请选择 CH32V203C8 的 can_bridge.iap 升级包")
     if zlib.crc32(app) != crc:
@@ -26,6 +29,7 @@ def validate(package):
 def versions(package):
     app = validate(package)
     match = re.search(rb"open-can-link Bridge Firmware v(\d+\.\d+\.\d+) PCB v(\d+\.\d+)\r", app)
-    if not match or b"CH32V203+TJA1051T" not in app:
+    pcb, hw = BOARDS[package[:4]]
+    if not match or hw.encode() not in app or match[2].decode() != pcb:
         raise ValueError("无法识别 CH32 固件型号或版本")
     return tuple(value.decode("ascii") for value in match.groups())

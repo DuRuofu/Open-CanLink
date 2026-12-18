@@ -7,6 +7,9 @@
  * Bit time = (1 + BS1 + BS2) * tq
  */
 
+#ifdef PCB_V2
+#include "board_v2.h"
+#endif
 #include "can_driver.h"
 #include "debug.h"
 #include "irq_guard.h"
@@ -198,6 +201,9 @@ bool can_driver_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data, bo
         return tx_failed("tx_timeout");
     }
     tx_error = "";
+#ifdef PCB_V2
+    board_activity(1);
+#endif
     ++transfers;
     return true;
 }
@@ -255,6 +261,9 @@ bool can_driver_poll_receive(uint32_t *id, bool *ext, uint8_t *dlc,
     memcpy(data, e->data, 8);
     __asm volatile ("" ::: "memory");
     rx_tail = tail + 1;
+#ifdef PCB_V2
+    board_activity(0);
+#endif
     ++transfers;
     return true;
 }

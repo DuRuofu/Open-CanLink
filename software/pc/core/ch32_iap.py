@@ -11,10 +11,10 @@ from serial.tools.list_ports import comports
 
 if __package__:
     from .usb_ports import CDC_BAUDRATE, CH32_USB_ID
-    from .firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
+    from .firmware import HEADER, WORD, CHUNK, validate, versions, BOARDS
 else:
     from usb_ports import CDC_BAUDRATE, CH32_USB_ID
-    from firmware import HEADER, WORD, CHUNK, validate, versions, BUNDLED
+    from firmware import HEADER, WORD, CHUNK, validate, versions, BOARDS
 
 
 def packets(package):
@@ -68,9 +68,9 @@ def query(port, command):
 
 def identify(port):
     info = query(port, "get_info")
-    if info.get("firmware") == "ocl-v203-iap" and info.get("version") == "1":
+    if info.get("firmware") == "ocl-v203-iap" and info.get("version") in ("1", "2"):
         return "boot", info
-    if info.get("firmware") == "open-can-link" and info.get("hw") == "CH32V203+TJA1051T":
+    if info.get("firmware") == "open-can-link" and info.get("hw") in {hw for _, hw in BOARDS.values()}:
         return "app", info
     raise RuntimeError(f"设备不匹配 {info}")
 
@@ -100,22 +100,23 @@ def connect(target, expected=None):
 def upgrade(filename, device=None, progress=lambda percent, message: None, *, location=None):
     package = Path(filename).read_bytes()
     size = len(validate(package))
-    expected = None
-    if Path(filename).resolve() == BUNDLED.resolve() or b" PCB v" in package:
-        expected = versions(package)
-        if expected[1] != "1.0":
-            raise ValueError("升级包 PCB 版本不匹配")
+    pcb, hardware = BOARDS[package[:4]]
+    expected = versions(package)
     target = upgrade_target(device, location)
     progress(0, "检查设备")
     port, mode, current = connect(target)
     if mode == "app":
         with port:
-            if current.get("hw_version") and current["hw_version"] != "1.0":
+            if current.get("hw_version", "1.0") != pcb or current.get("hw") != hardware:
                 raise ValueError("设备 PCB 版本不匹配，未写入")
             progress(1, "切换到升级模式")
             query(port, "enter_iap")
-        port, _, _ = connect(target, "boot")
+        port, _, current = connect(target, "boot")
     with port:
+        # V1 bootloaders predate the hw_version field.
+        if (current.get("version") != pcb.split(".")[0] or
+                current.get("hw_version", "1.0") != pcb):
+            raise ValueError("引导程序与升级包板型不匹配，未写入")
         port.timeout = 3
         for sent, frame in packets(package):
             port.write(frame)
@@ -130,7 +131,7 @@ def upgrade(filename, device=None, progress=lambda percent, message: None, *, lo
     port, _, info = connect(target, "app")
     device = port.port
     port.close()
-    if expected and (info.get("version"), info.get("hw_version")) != expected:
+    if (info.get("version"), info.get("hw_version")) != expected or info.get("hw") != hardware:
         raise RuntimeError("设备重启后报告的固件或 PCB 版本与升级包不符")
     progress(100, f"升级成功，固件 v{info['version']}")
     return dict(info, device=device)
