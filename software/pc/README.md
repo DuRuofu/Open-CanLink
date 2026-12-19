@@ -23,14 +23,14 @@
 - **总线分析** 页提供[ID 聚合、变化高亮、周期与抖动、接收负载估算和筛选导出](../../docs/pc_upper_computer.md#总线分析)。
 - **CANopen** 页提供[对象字典和 SDO 读取](../../docs/pc_upper_computer.md#canopen-对象字典)及[被动分析及离线脚本](../../docs/pc_upper_computer.md#canopen-被动分析)，可导入[示例 PDO 映射](examples/canopen-demo.json)。
 - 右上角 **外观** 支持跟随系统、浅色、深色，选择会保存在本机。
-- 选择 CH32 串口，打开 **工具 → CH32 固件升级**，核对目标与版本后选择 **使用内置固件**。也可以选择本地 .iap。升级期间保持供电，完成后重新连接即可。只有已装 IAP 的 CH32V203C8 V1.0 支持此流程。ESP32 使用独立的固件下载方式。
+- 连接 CH32 串口，等上位机识别板型后打开 **工具 → CH32 固件升级**，核对目标与版本后选择 **使用内置固件**。也可以选择本地 .iap。升级期间保持供电，完成后重新连接即可。已安装对应引导程序的 CH32V203C8 V1.0 和 V2.0 均支持此流程。ESP32 使用独立的固件下载方式。
 - 升级失败可重新选择同一 USB 设备和完整包进行恢复。首次安装和恢复说明见 [CH32 开发指南](../ch32/can_bridge/README.md)。
 
 ## 维护固件和发版
 
-CH32 版本定义在 [version.h](../ch32/can_bridge/User/version.h)。每次 `dev.sh build` 会校验并同步应用升级包至 [firmware/can_bridge.iap](firmware/can_bridge.iap)。将它与上位机源码一同纳入版本控制，Windows 构建机就不需要配置 WCH。不会打入引导程序或整片镜像。
+CH32 版本定义在 [version.h](../ch32/can_bridge/User/version.h)。在固件目录执行 `./dev.sh build v1` 或 `./dev.sh build v2`，分别校验并同步 [V1 升级包](firmware/can_bridge.iap) 或 [V2 升级包](firmware/can_bridge_v2.iap)。省略板型时默认构建 V1。两份升级包都与上位机源码一同纳入版本控制，Windows 构建机就不需要配置 WCH。不会打入引导程序或整片镜像。
 
-Windows 默认使用已同步的包，避免误用 obj 中的旧文件。Mac 上检测到默认 WCH 工具链或设置了 WCH_ROOT 时，双击构建会先重新编译 CH32，否则优先使用本机 CH32 obj 下的升级包，找不到时使用已同步的包。发布时可显式指定来源。在本目录执行以下命令。
+Windows 默认使用已同步的包，避免误用 obj 中的旧文件。Mac 上检测到默认 WCH 工具链或设置了 WCH_ROOT 时，双击构建会先重新编译 V1，否则优先使用本机 CH32 obj 下的 V1 升级包，找不到时使用已同步的包。发布 V2 新固件时先执行上面的 V2 构建命令，再用 `--bundled` 打包。在本目录执行以下命令。
 
 ```sh
 uv run python tools/sync_firmware.py               # 同步本机 CH32 构建结果

@@ -1,8 +1,14 @@
 # CH32 V1.0 薄款免螺丝外壳 · Rev C
 
-[下壳 STL](base.stl) · [单灯孔上盖 STL](lid.stl) · [薄窗上盖 STL](lid_diffuser.stl) · [薄窗上盖 STEP](lid_diffuser.step) · [FreeCAD 双实体](enclosure.FCStd) · [外壳 STEP](enclosure.step) · [板卡 STEP](open-can-link-ch32v203-v1.0.step) · [生成脚本](enclosure.py)
+[硬件总览](../../README.md) · [本版原理图](../pcb/open-can-link-ch32v203-v1.0-schematic.svg) · [打印文件](print/) · [设计文件](cad/) · [预览图](preview/)
 
-![开盖和合盖效果](preview.png)
+| 用途 | 文件 |
+| --- | --- |
+| 单色打印 | [下壳](print/base.stl) + [通孔上盖](print/lid.stl) 或 [薄窗上盖](print/lid_diffuser.stl) |
+| 修改外壳 | [生成脚本](cad/enclosure.py) · [FreeCAD 工程](cad/enclosure.FCStd) · [装配 STEP](cad/enclosure.step) · [薄窗 STEP](cad/lid_diffuser.step) |
+| 核对尺寸 | [板卡 STEP](cad/open-can-link-ch32v203-v1.0.step) |
+
+![开盖和合盖效果](preview/preview.png)
 
 **请配套打印 Rev C 上下壳。**
 
@@ -30,7 +36,7 @@
 
 ## 装板和拆盖
 
-![底座内的四个 PCB 卡点](retention.png)
+![底座内的四个 PCB 卡点](preview/retention.png)
 
 1. 断电，拔掉可拆的接线插头。先试下壳。检查四个短卡点背面的让位槽有没有粘连、拉丝或支撑残留。
 2. 将两个板孔对准底座的一圆一扁定位柱，USB 放进前端开口。沿板边均匀下压，确认两侧各两个卡点都回弹到板边上方。板底有独立承托，开盖时 PCB 也应留在下壳内。若卡点发白或板子弯曲，请停下检查干涉。
@@ -39,7 +45,7 @@
 
 ## 插拔端子和刻字
 
-![从接线端看上盖](connector.png)
+![从接线端看上盖](preview/connector.png)
 
 USB 朝上、螺丝端子朝下，从上盖正面看，按 CN2 焊盘 1–5 排列，间距 3.81 mm。刻字深 0.4 mm、线宽 0.68 mm，可填色。
 
@@ -47,7 +53,7 @@ USB 朝上、螺丝端子朝下，从上盖正面看，按 CN2 焊盘 1–5 排�
 |---|---|---|---|---|
 | CANL | CANH | 3.3 V | +5 V | GND |
 
-![未接插头时的尾部收口](socket.png)
+![未接插头时的尾部收口](preview/socket.png)
 
 固定插座和 PCB 收在上下壳内。上盖内沿贴近 CN2，直段顶部留 0.30 mm、左右各留约 0.285 mm，插合面处向外放宽。尾面位于 X = 50.50 mm，板端约 50.42 mm，固定插座端面约 50.33 mm。底板完整延伸到尾面，最后 2.4 mm 从内侧让位，下方避让宽 21.90 mm，局部底厚 0.74 mm。外接插头主体在壳外。渲染中的配对插头和跳线帽为示意。配对件没有精确 STEP，需用实物确认插到底、拔出和接线操作。
 
@@ -59,11 +65,11 @@ USB 朝上、螺丝端子朝下，从上盖正面看，按 CN2 焊盘 1–5 排�
 
 ## 复现和检查
 
-关闭已打开的同名模型，在 FreeCAD Python 控制台执行下方代码，替换脚本绝对路径。脚本会重新生成同目录的 FCStd、STEP 和 STL。
+关闭已打开的同名模型，在 FreeCAD Python 控制台执行下方代码，替换脚本绝对路径。脚本会重新生成`cad/` 中的 FCStd 和 STEP，以及 `print/` 中的 STL。
 
 ```python
 import runpy
-runpy.run_path('/absolute/path/to/enclosure.py')
+runpy.run_path('/absolute/path/to/structure/cad/enclosure.py')
 ```
 
 脚本检查两件均为单一有效实体、网格封闭、合盖与板卡干涉、纵横限位及抬升限位。还检查估算的跳帽、飞线与插头入口空间，并将下壳卡点外移 0.38 mm，在四个高度抽查 PCB 装入路径。静态几何检查不能验证扣合力、疲劳寿命、实际打印公差和插头的完整运动。

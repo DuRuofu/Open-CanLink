@@ -10,6 +10,8 @@ import MeshPart
 from FreeCAD import Vector as V
 
 root = Path(__file__).resolve().parent
+print_dir = root.parent / 'print'
+print_dir.mkdir(exist_ok=True)
 board = Part.read(str(root/'open-can-link-ch32v203-v2.0.step'))
 # PCB underside Z=0, USB faces -X. Same nominal contraction as V1 Rev C.
 xy_loss = .003
@@ -176,13 +178,21 @@ def mark(text,cx,cy,h,angle=0):
                 cut.rotate(V(),V(0,0,1),math.degrees(math.atan2(Y-y,X-x)))
                 cut.translate(V(x,y,0))
                 lid=lid.cut(cut)
-mark('CANLINK',32.6,16,4.1)
-for (x,y,r),key in zip(ports,'SRT'):
-    mark(key,x,20.6,1.95)
-for y,key in zip((10.92,16,21.08),'LHG'):
-    mark(key,63.6,y,2.9,90)
-mark('MODE',switches[0],1.85,2.25)
-mark('120R',switches[1],1.85,2.25)
+two_color = '--two-color' in sys.argv
+if two_color:
+    from lettering import make_inlay
+    inlay = make_inlay(top, ports, switches)
+    before = lid.Volume
+    lid = lid.cut(inlay)
+    assert abs(before - lid.Volume - inlay.Volume) < .0001
+else:
+    mark('CANLINK',32.6,16,4.1)
+    for (x,y,r),key in zip(ports,'SRT'):
+        mark(key,x,20.6,1.95)
+    for y,key in zip((10.92,16,21.08),'LHG'):
+        mark(key,63.6,y,2.9,90)
+    mark('MODE',switches[0],1.85,2.25)
+    mark('120R',switches[1],1.85,2.25)
 diffuser=lid.removeSplitter()
 for x,y,r in ports:
     lid=lid.cut(pin(x,y,r,top-window-.1,top+.2))
@@ -235,6 +245,26 @@ for lift,free in ((.04,True),(.16,False)):
     assert (abs(vol)<.0001)==free,(lift,vol)
 print('Insertion, retention and seam stops checked',flush=True)
 
+if two_color:
+    # Both meshes use the same print transform. The inlay occupies exactly
+    # the pockets in the lid, including the islands inside closed letters.
+    assert abs(lid.common(inlay).Volume)<.0001
+    out = print_dir/'two_color'
+    out.mkdir(exist_ok=True)
+    for name,sh in [('lid_body',lid),('lettering',inlay)]:
+        part=sh.copy()
+        part.rotate(V(),V(1,0,0),180)
+        part.translate(V(0,0,top))
+        mesh=MeshPart.meshFromShape(Shape=part,LinearDeflection=.012,
+                                    AngularDeflection=.10,Relative=False)
+        m=App.Matrix()
+        m.A11=m.A22=1/(1-xy_loss)
+        mesh.transform(m)
+        assert mesh.isSolid() and abs(mesh.BoundBox.ZMin)<.0001,name
+        mesh.write(str(out/(name+'.stl')))
+    print('Two-color lid complete',flush=True)
+    sys.exit(0)
+
 doc=App.newDocument("CanLinkUSB2")
 with tempfile.TemporaryDirectory(dir=root) as tmp:
     out=Path(tmp)
@@ -260,5 +290,6 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     for model in out.glob('*.step'):
         model.write_bytes(b'\n'.join(l.rstrip() for l in model.read_bytes().split(b'\n')))
     for f in out.iterdir():
-        f.replace(root/f.name)
+        target = print_dir if f.suffix == '.stl' else root
+        f.replace(target / f.name)
 print('Export complete',flush=True)

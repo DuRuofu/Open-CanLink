@@ -6,7 +6,7 @@ Open-CanLink 是一套用于经典 CAN 总线的调试工具。通过同一个�
 
 | 产品 | 适用场景 | 当前可用 | 后续方向 |
 | --- | --- | --- | --- |
-| **Open-CanLink USB** · CH32V203 | 实验室开发、台架测试 | V1.0 有线 USB-CAN 板卡、固件与外壳设计 | V2.0 评估电气隔离、Type-C 和可切换终端 |
+| **Open-CanLink USB** · CH32V203 | 实验室开发、台架测试 | V1.0 与 V2.0 样板、固件和外壳 | V2.0 隔离性能、终端阻值和长期稳定性验证 |
 | **Open-CanLink Air** · ESP32-S3 | 移动设备现场诊断 | 开发板搭配 CAN 收发器，通过 USB 调试 | 自建 Wi-Fi 热点、局域网接入、浏览器监看与本地记录 |
 | **Open-CanLink Desktop** | macOS、Windows 桌面调试 | 通过 USB 连接上述两套硬件 | 复用现有分析界面接入 Air 网络设备 |
 
@@ -17,8 +17,9 @@ Open-CanLink 是一套用于经典 CAN 总线的调试工具。通过同一个�
 | 当前版本 | 主要功能 |
 | --- | --- |
 | [桌面上位机 v0.9.4](software/pc/README.md) | 明暗主题、总线分析、SQLite 录制、四路波形与回放、CANopen 对象字典和 SDO 读取 |
-| [CH32 固件 v0.6.3](software/ch32/can_bridge/) | USB IAP、连接白灯短闪、只听模式、周期心跳保护、微秒接收时间与丢帧统计 |
-| [CH32 硬件 V1.0](hardware/ch32/v1.0/) | PCB、原理图、板卡模型和 Rev C 免螺丝外壳 |
+| [CH32 V1 固件 v0.6.3](software/ch32/can_bridge/) | USB IAP、连接白灯短闪、只听模式、周期心跳保护、微秒接收时间与丢帧统计 |
+| [CH32 V2 固件 v0.7.0](software/ch32/can_bridge/) | 板型分压识别、MODE 读数、独立收发指示灯和 V2 USB 升级包 |
+| [CH32 硬件与模型索引](hardware/ch32/README.md) | 原理图、板卡模型、FreeCAD 工程、单色打印件和 V2 双色上盖 |
 
 ![open-can-link 系统全景](attachments/img.png)
 
@@ -52,32 +53,18 @@ USB OTG (GPIO20/19)      →  USB-C 数据线  (CDC 虚拟串口)
 
 ### Open-CanLink USB · CH32V203C8T6
 
+[硬件与模型索引](hardware/ch32/README.md) · [V1.0 打印与装配](hardware/ch32/v1.0/structure/README.md) · [V2.0 打印与装配](hardware/ch32/v2.0/structure/README.md) · [V2.0 双色上盖 3MF](hardware/ch32/v2.0/structure/print/two_color/lid_A1mini_02.3mf)
 
-[V1.0 硬件资料](hardware/ch32/v1.0/) · [原理图](hardware/ch32/v1.0/pcb/open-can-link-ch32v203-v1.0-schematic.svg) · [嘉立创 EDA 工程](hardware/ch32/v1.0/pcb/open-can-link-ch32v203-v1.0.epro2) · [免螺丝外壳及打印说明](hardware/ch32/v1.0/structure/) · [板卡 STEP 模型](hardware/ch32/v1.0/structure/open-can-link-ch32v203-v1.0.step)
+| 板型 | CAN 收发器 | 端子 | 120 Ω 终端 | 指示灯 |
+| --- | --- | --- | --- | --- |
+| V1.0 | TJA1051T | L、H、3、5、G | 固定接入 | PA7 |
+| V2.0 | CA-IF1051HS | L、H、G（隔离地） | 侧面 120R 开关 | PA8 状态灯、PB12 发送、PB13 接收 |
 
 > **V1.0 供电修订（2026-12-14）**。当前工程已将 U2（TJA1051T/3）的 VCC 和 C8 接入 USB VBUS 所在的 `+5V` 网络，并补齐 PCB 走线。此前导出的工程将 `5V` 与 `+5V` 分开，使用旧版实物时请核对 U2 供电。
 >
 > V1.0 的 CAN_S 接 PA2，[CH32 固件](software/ch32/can_bridge/) 已适配。板载 R3（120 Ω）直接跨接 CANH 和 CANL，接入总线时请计入终端电阻。
 
-| 模块 | 型号 |
-|------|------|
-| 主控 | CH32V203C8T6 (RISC-V, 144MHz, 64KB Flash / 20KB RAM) |
-| CAN 模块 | TJA1051T |
-| 开发环境 | MounRiver Studio Ⅱ |
-
-**引脚连接：**
-
-```
-CH32V203 CAN_TX (PB9)    →  CAN 模块 TXD
-CH32V203 CAN_RX (PB8)    ←  CAN 模块 RXD
-CH32V203 CAN_S  (PA2)    →  CAN 模块 S   (LOW=正常, HIGH=静音)
-CH32V203 USB_D- (PA11)   →  USB 数据线
-CH32V203 USB_D+ (PA12)   →  USB 数据线
-CH32V203 UART_TX (PA9)   →  USB-UART 桥接（调试输出）
-CH32V203 UART_RX (PA10)  ←  USB-UART 桥接（调试输出）
-CH32V203 WS2812  (PA7)   →  WS2812 LED   (状态指示)
-```
-
+两版均使用 CH32V203C8T6（64 KiB Flash、20 KiB RAM），固件工作频率 96 MHz。CAN1 使用 PB9 发送、PB8 接收，PA2 控制静默模式。USB D−、D+ 分别接 PA11、PA12。USART1 的 TX、RX 分别为 PA9、PA10。V2.0 通过 PA4 读取板型分压，PB7 读取 MODE 开关。详见 [CH32 开发指南](software/ch32/can_bridge/README.md)。
 
 ---
 
@@ -115,7 +102,10 @@ open-can-link/
 │   │   ├── can_bridge/       # USB-CAN 固件与双板测试
 │   │   └── ref/              # 参考代码
 │   └── pc/                   # PC 上位机（两套硬件通用）
-├── hardware/                 # 硬件设计
+├── hardware/ch32/            # 按 v1.0、v2.0 分版归档
+│   └── v2.0/                 # v1.0 采用相同目录结构
+│       ├── pcb/              # 电路资料
+│       └── structure/        # cad/、print/、preview/
 ├── README.md
 └── CLAUDE.md
 ```

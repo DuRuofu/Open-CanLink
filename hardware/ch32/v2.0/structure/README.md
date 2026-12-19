@@ -1,19 +1,38 @@
 # Open-CanLink USB V2.0 免螺丝外壳 Rev C
 
-[下壳](base.stl) · [通孔上盖](lid.stl) · [薄窗上盖](lid_diffuser.stl) · [FreeCAD 工程](enclosure.FCStd) · [装配 STEP](enclosure.step) · [薄窗上盖 STEP](lid_diffuser.step) · [生成脚本](enclosure.py) · [板卡简化模型](open-can-link-ch32v203-v2.0.step)
+[硬件总览](../../README.md) · [本版原理图](../pcb/open-can-link-ch32v203-v2.0-schematic.svg) · [打印文件](print/) · [设计文件](cad/) · [预览图](preview/)
 
-![合盖和开盖预览](preview.png)
+| 用途 | 文件 |
+| --- | --- |
+| 单色打印 | [下壳](print/base.stl) + [通孔上盖](print/lid.stl) 或 [薄窗上盖](print/lid_diffuser.stl) |
+| 双色打印 | [下壳](print/base.stl) + [双色上盖工程](print/two_color/lid_A1mini_02.3mf)，也可[下载分件](print/two_color/) |
+| 修改外壳 | [生成脚本](cad/enclosure.py) · [FreeCAD 工程](cad/enclosure.FCStd) · [装配 STEP](cad/enclosure.step) · [薄窗 STEP](cad/lid_diffuser.step) |
+| 核对尺寸 | [板卡 STEP](cad/open-can-link-ch32v203-v2.0.step) |
+
+![合盖和开盖预览](preview/preview.png)
 
 **上下壳须成套重打。** Rev C 向外加厚两侧各 0.60 mm，公称外形 68.92 × 38.04 × 16.66 mm，不含突出的插座。保留原 PCB 座高度、定位柱尺寸、独立卡板弹片及 USB 开口。四处上盖卡筋宽度从 6.44 增至 8.44 mm，咬合量从 0.36 增至 0.56 mm，卡槽最薄处从 0.49 增至 0.71 mm，上盖侧壁从 1.05 增至 1.31 mm。
 
-![底座和上盖内侧的连体加强筋](interior.png)
+![底座和上盖内侧的连体加强筋](preview/interior.png)
 
 Rev C 取消了两侧卡轨末端四段独立短止口。上盖两侧各有一处 3.84 mm 宽的连体限位筋，与下壳长卡轨上的 4 mm 缺口配合。四角压板柱、底座安装孔支座和三灯遮光筒均通过加强筋连接端壁。只保留插入 PCB 安装孔的短定位头和装板时需要弹开的卡板弹片。不要与 Rev B 混装。工艺参数手动设置见下表。
 
+## 可选双色通孔盖
+
+![深灰盖白字效果图](preview/two_color.png)
+
+用 Bambu Studio **打开为项目** [双色上盖 3MF](print/two_color/lid_A1mini_02.3mf)。仅含上盖，沿用 Rev C 下壳。展开「对象」里的 Assembly，给 `lid_body.stl` 和 `lettering.stl` 分别选耗材。默认 1 为深灰壳体、2 为白色字，全部文字一起换色。两色建议使用同一类不透明材料，确认机器、喷嘴、打印板及实际耗材后重新切片。在发送界面核对 AMS lite 槽位。没有自动换料设备时，普通按层暂停换色无法实现同层双色。
+
+若沿用自己的工艺，同时选中 [壳体](print/two_color/lid_body.stl) 和 [文字](print/two_color/lettering.stl) 拖入，选择「是，作为一个多零件对象加载」。不要单独摆放或翻面。上盖文字面贴床，字与壳面齐平，厚 0.40 mm。S/R/T 字高 3.25 mm，MODE 与 120R 字高约 3.65 mm。首层预览从壳内看是镜像，翻到外侧读字。
+
+A1 mini、0.2 mm 喷嘴、双色 Generic PETG、纹理 PEI 板、首层及后续层高 0.08 mm 试切片通过。前五层共 5 次换色，启用擦料塔。单个上盖估计 3 小时 46 分钟、10.08 g，实际用量随冲刷量而变。更换颜色后重新计算冲刷量。尚未实物试印。
+
+运行 `cad/enclosure.py --two-color` 可生成这两个 STL，使用 [lettering.py](cad/lettering.py) 读取本机 Arial Bold 字体，可通过环境变量 `CANLINK_FONT` 指定字体路径。3MF 需另用 Bambu Studio 组合并分配耗材后保存。
+
 ## 0.2 mm 喷嘴试印
 
-1. 选 [下壳](base.stl) 和 [通孔上盖](lid.stl)。优先使用干燥、不透光的普通 PETG。半透明材料可以选 [薄窗盖](lid_diffuser.stl)，薄窗厚 0.32 mm，按以下设置为四层。半透明壳体本身仍可能串光。两种上盖均以外表面贴床，底壳底面贴床，STL 已定向。
-2. Bambu Studio 中选择 A1 mini、0.2 mm 喷嘴，选择 0.08mm High Quality 并按下表手动调整，选择实际耗材和打印板后重新切片。其他机型可在对应 0.2 mm 高质量预设上手动采用下表。请确认机器实际喷嘴和切片配置一致。
+1. 选 [下壳](print/base.stl) 和 [通孔上盖](print/lid.stl)。优先使用干燥、不透光的普通 PETG。半透明材料可以选 [薄窗盖](print/lid_diffuser.stl)，薄窗厚 0.32 mm，按以下设置为四层。半透明壳体本身仍可能串光。两种上盖均以外表面贴床，底壳底面贴床，STL 已定向。
+2. Bambu Studio 中选择 A1 mini、0.2 mm 喷嘴，按 0.08mm High Quality 工艺和下表调整参数。选好耗材与打印板后重新切片。其他机型可在对应 0.2 mm 高质量预设上手动采用下表。请确认机器实际喷嘴和切片配置一致。
 
 | 参数 | 建议值 |
 | --- | --- |
@@ -33,7 +52,7 @@ Rev C 取消了两侧卡轨末端四段独立短止口。上盖两侧各有一�
 
 ## 接口与装配
 
-![USB-C 口及拨动开关](controls.png)
+![USB-C 口及拨动开关](preview/controls.png)
 
 USB-C 内口宽 9.64 mm、高 3.86 mm，外侧浅凹位给线头包胶让位。尾部按 CN1 的 1、2、3 脚标 L、H、G，分别对应 CANL、CANH、隔离地 CGND。固定插座端面伸出外壳约 0.41 mm。S、R、T 分别对应状态、接收和发送灯。MODE 对应 SW3，120R 对应 SW1。两处均为 4.56 × 1.49 mm 净开口，外缘倒角 0.24 mm，适合用细尖绝缘镊子拨动。复位和调试排针需开盖使用。
 
@@ -45,6 +64,6 @@ USB-C 内口宽 9.64 mm、高 3.86 mm，外侧浅凹位给线头包胶让位。�
 
 ## 复核与修改
 
-用配置好 FreeCAD、Part 和 MeshPart 的 Python 运行 [enclosure.py](enclosure.py)。脚本按同目录板卡 STEP 生成上下壳，验证实体、装配干涉、弹片让位、板卡抬起止挡和壳缝限位。FCStd 内为两个独立实体，参数修改在脚本中完成。装配 STEP 使用通孔盖。
+用配置好 FreeCAD、Part 和 MeshPart 的 Python 运行 [enclosure.py](cad/enclosure.py)。脚本从 `cad/` 读取板卡 STEP，生成工程及装配文件到 `cad/`、打印模型到 `print/`，验证实体、装配干涉、弹片让位、板卡抬起止挡和壳缝限位。FCStd 内为两个独立实体，参数修改在脚本中完成。装配 STEP 使用通孔盖。
 
 预览使用简化板卡，USB-C 和 CAN 插座显示为外形包络。外接线头、插拔式端子和跳线帽按预留空间检查。尚未试印，仍需实物确认插头插到底、拨杆操作、透光、卡扣力度和耐久性。

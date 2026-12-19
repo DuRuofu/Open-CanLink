@@ -10,6 +10,8 @@ import MeshPart
 from FreeCAD import Vector as V
 
 root = Path(__file__).resolve().parent
+print_dir = root.parent / 'print'
+print_dir.mkdir(exist_ok=True)
 board = Part.read(str(root / 'open-can-link-ch32v203-v1.0.step'))
 # STEP coordinates in mm. X increases from USB toward CN2, PCB underside Z = 0.
 xy_loss = .003
@@ -268,4 +270,5 @@ with tempfile.TemporaryDirectory(dir=root) as stage:
     for model in out.glob('*.step'):
         model.write_bytes(b'\n'.join(line.rstrip() for line in model.read_bytes().split(b'\n')))
     for f in out.iterdir():
-        f.replace(root/f.name)
+        target = print_dir if f.suffix == '.stl' else root
+        f.replace(target / f.name)
