@@ -22,3 +22,18 @@
 - `structure/cad/` 存放板卡参考模型、FreeCAD 工程、外壳 STEP 和生成脚本。调整尺寸时修改对应版本的 `enclosure.py`。
 - `structure/print/` 存放直接切片的模型。V2 的双色盖单独放在 `two_color/` 内，3MF 只包含上盖。
 - `structure/preview/` 存放效果图和装配细节。
+
+## 硬件许可
+
+原创硬件资料采用 [CC BY-NC-SA 4.0](../LICENSE)，商业使用须另获授权。详见[署名、共享与商业授权说明](../README.md)。
+
+## CH32 接线速查
+
+两版均使用 CH32V203C8T6（64 KiB Flash、20 KiB RAM），固件工作频率 96 MHz。CAN1 的 TX / RX 对应 PB9 / PB8，PA2 控制静默模式。USB D− / D+ 对应 PA11 / PA12，USART1 的 TX / RX 对应 PA9 / PA10。
+
+| 板型 | 收发器 | 终端 | 其他信号 |
+| --- | --- | --- | --- |
+| V1.0 | TJA1051T | R3 固定接入 120 Ω | PA7 状态灯 |
+| V2.0 | CA-IF1051HS | 120R 开关控制 | PA8 状态灯，PB12 发送，PB13 接收，PA4 板型分压，PB7 MODE |
+
+早期 V1.0 工程曾将 `5V` 和 `+5V` 分开。当前工程已将 U2 的 VCC 和 C8 接到 USB VBUS 所在的 `+5V` 网络。使用旧板时请核对供电。
