@@ -33,3 +33,11 @@ def versions(package):
     if not match or hw.encode() not in app or match[2].decode() != pcb:
         raise ValueError("无法识别 CH32 固件型号或版本")
     return tuple(value.decode("ascii") for value in match.groups())
+
+
+def check_bundled():
+    """Check both embedded images, including their assigned PCB slots."""
+    for path, expected in ((BUNDLED, "1.0"), (BUNDLED_V2, "2.0")):
+        _, pcb = versions(path.read_bytes())
+        if pcb != expected:
+            raise ValueError(f"{path.name} 需要 PCB V{expected} 升级包")

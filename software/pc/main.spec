@@ -4,10 +4,9 @@ from pathlib import Path
 
 sys.path.insert(0, SPECPATH)
 from core.version import APP_VERSION
-from core.firmware import BUNDLED, BUNDLED_V2, versions
+from core.firmware import BUNDLED, BUNDLED_V2, check_bundled
 
-versions(BUNDLED.read_bytes())
-versions(BUNDLED_V2.read_bytes())
+check_bundled()
 name = "Open-CanLink"
 mac = sys.platform == "darwin"
 version = None

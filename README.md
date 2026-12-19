@@ -1,139 +1,85 @@
 # Open-CanLink
 
-Open-CanLink 是一套用于经典 CAN 总线的调试工具。通过同一个桌面上位机，可以收发报文、查看波形、记录总线数据和分析 CANopen 通信。
+用一块 USB-CAN 模块和桌面上位机，收发经典 CAN 报文、查看信号波形、记录总线数据，或调试 CANopen 节点。
 
-## 产品系列
+[**下载上位机**](https://github.com/DuRuofu/Open-CanLink/releases/latest) · [快速上手](docs/getting_started.md) · [硬件与外壳](hardware/ch32/README.md) · [上位机手册](docs/pc_upper_computer.md) · [通信协议](docs/protocol.md)
 
-| 产品 | 适用场景 | 当前可用 | 后续方向 |
-| --- | --- | --- | --- |
-| **Open-CanLink USB** · CH32V203 | 实验室开发、台架测试 | V1.0 与 V2.0 样板、固件和外壳 | V2.0 隔离性能、终端阻值和长期稳定性验证 |
-| **Open-CanLink Air** · ESP32-S3 | 移动设备现场诊断 | 开发板搭配 CAN 收发器，通过 USB 调试 | 自建 Wi-Fi 热点、局域网接入、浏览器监看与本地记录 |
-| **Open-CanLink Desktop** | macOS、Windows 桌面调试 | 通过 USB 连接上述两套硬件 | 复用现有分析界面接入 Air 网络设备 |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="attachments/desktop-dark.png">
+  <img src="attachments/desktop-light.png" alt="Open-CanLink 桌面版的设备信息、CAN 报文监视和单帧发送界面">
+</picture>
 
-**当前两套硬件均通过 USB 使用。** Air 的无线功能和 Web 界面尚未发布。两套方案共用 USB CDC 和 JSON 行协议，支持经典 CAN 2.0A / 2.0B、标准帧与扩展帧，速率为 125、250、500 kbit/s 和 1 Mbit/s。不支持 CAN FD。
+*Desktop v0.9.4 的 CAN 收发页，图中为模拟报文。上位机可跟随系统外观，也可单独选择深色或浅色。*
 
-[产品规划与选型](docs/product_plan.md) · [快速上手](docs/getting_started.md) · [上位机使用指南](docs/pc_upper_computer.md) · [CH32 烧录与升级](software/ch32/can_bridge/README.md) · [ESP32-S3 固件](docs/firmware.md) · [开发计划](docs/roadmap.md)
+## 下载与运行
 
-| 当前版本 | 主要功能 |
+在 [GitHub Releases](https://github.com/DuRuofu/Open-CanLink/releases) 的 **Assets** 中按系统和处理器选择文件。成品包含 Python、Qt 和两版 CH32 应用固件，无需另装开发环境。
+
+| 系统 | 下载文件后缀 | 解压后运行 |
+| --- | --- | --- |
+| Windows x64 | `windows-x64.zip` | `Open-CanLink.exe` |
+| macOS · Apple Silicon | `macos-arm64.zip` | `Open-CanLink.app` |
+| macOS · Intel | `macos-x64.zip` | `Open-CanLink.app` |
+| Linux x64 | `linux-x64.tar.gz` | 在解压目录执行 `./Open-CanLink` |
+
+Linux 包在 Ubuntu 24.04 构建，使用前请确认当前用户有串口访问权限。Windows 和 macOS 成品未使用开发者证书签名，macOS 成品未经 Apple 公证。请从本仓库下载并核对同一版本的 `SHA256SUMS.txt`。
+
+<details>
+<summary>从源码启动，或自行构建</summary>
+
+安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在仓库根目录执行以下命令。
+
+```sh
+cd software/pc
+uv run --locked python main.py
+```
+
+也可以双击 [macOS 启动脚本](software/pc/Open-CanLink.command) 或 [Windows 启动脚本](software/pc/Open-CanLink.bat)。本地打包和 GitHub Actions 发布流程见[构建说明](software/pc/README.md)。
+
+</details>
+
+## 第一次收发
+
+1. 用 USB 数据线连接模块，刷新设备列表并点击 **连接**。核对硬件和固件版本。连接时上位机会请求停止 CAN，接入正在工作的设备前请确认影响。
+2. 在 **CAN 收发** 页选择总线速率。支持经典 CAN 2.0A / 2.0B、标准帧和扩展帧，以及 125、250、500 kbit/s 和 1 Mbit/s。不支持 CAN FD。
+3. **监听现有网络**时，支持只听的 CH32 默认选择只听，不发报文或 ACK。确认网络已有应答节点，并检查终端电阻。只听模式不会断开终端。
+4. **两板独立互测**时，CANH 接 CANH，CANL 接 CANL，确认参考地和两端终端配置。两端都选正常模式并启动 CAN。在一端发送标准帧 `0x123`、数据 `01 02 03 04`，在另一端核对后交换方向。
+
+更多示例见[接线与排障](docs/getting_started.md)。周期发送带心跳保护，停止发帧不能替代驱动器的安全停机措施。
+
+## 选择硬件
+
+| 型号 | 接口与用途 | 固件与资料 |
+| --- | --- | --- |
+| **USB V2.0** · CH32V203 | USB-C、隔离 CAN、三位插拔端子、可切换 120 Ω 终端、独立收发灯 | [v0.7.0 升级包](software/pc/firmware/can_bridge_v2.iap) · [原理图](hardware/ch32/v2.0/pcb/) · [外壳与打印](hardware/ch32/v2.0/structure/README.md) |
+| **USB V1.0** · CH32V203 | USB 公头、五位端子、固定 120 Ω 终端 | [v0.6.3 升级包](software/pc/firmware/can_bridge.iap) · [原理图与 EDA 工程](hardware/ch32/v1.0/pcb/) · [外壳与打印](hardware/ch32/v1.0/structure/README.md) |
+| **Air 原型** · ESP32-S3 | 开发板配外接 CAN 收发器，目前通过 USB 使用。Wi-Fi 和浏览器访问仍在规划中 | [ESP-IDF 固件](software/esp32/) · [接线与烧录](docs/firmware.md) · [产品规划](docs/product_plan.md) |
+
+![USB V2.0 上盖与板卡装配效果图](hardware/ch32/v2.0/structure/preview/preview.png)
+
+*USB V2.0 Rev C 结构渲染。可下载[单色打印件](hardware/ch32/v2.0/structure/print/)、[双色上盖 3MF](hardware/ch32/v2.0/structure/print/two_color/lid_A1mini_02.3mf) 或 [FreeCAD 与 STEP 文件](hardware/ch32/v2.0/structure/cad/)。两版外壳尺寸不同。*
+
+- **空白 CH32 板**用 WCH-Link 首次烧录，按实物选择 [V1 或 V2 工厂镜像](software/ch32/can_bridge/README.md#首次烧录)。默认构建目标是 V1。
+- **已经装有 IAP 的板子**连接上位机并识别板型后，打开 **工具 → CH32 固件升级 → 使用内置固件**。升级过程中保持 USB 供电。
+- **早期 V1.0 实物**请检查 U2 和 C8 的 5 V 供电。当前归档工程已修正 `5V` 和 `+5V` 网络分离的问题。详见[硬件资料与引脚](hardware/ch32/README.md)。
+
+## 上位机功能
+
+| 任务 | 操作 |
 | --- | --- |
-| [桌面上位机 v0.9.4](software/pc/README.md) | 明暗主题、总线分析、SQLite 录制、四路波形与回放、CANopen 对象字典和 SDO 读取 |
-| [CH32 V1 固件 v0.6.3](software/ch32/can_bridge/) | USB IAP、连接白灯短闪、只听模式、周期心跳保护、微秒接收时间与丢帧统计 |
-| [CH32 V2 固件 v0.7.0](software/ch32/can_bridge/) | 板型分压识别、MODE 读数、独立收发指示灯和 V2 USB 升级包 |
-| [CH32 硬件与模型索引](hardware/ch32/README.md) | 原理图、板卡模型、FreeCAD 工程、单色打印件和 V2 双色上盖 |
+| 收发与过滤 | 单帧、快捷指令、接收过滤、周期任务。周期控制需要支持 `periodic_v2` 的 CH32 固件。 |
+| [总线分析](docs/pc_upper_computer.md#总线分析) | 按 ID 和帧类型统计，比较字节变化、周期、抖动及估算负载。 |
+| [波形与回放](docs/pc_upper_computer.md#波形与离线回放) | 最多四路信号，支持缩放与单位换算。SQLite 离线回放不会向总线发帧。[示例信号配置](software/pc/examples/waveform-demo.json) |
+| [连续录制](docs/pc_upper_computer.md#连续录制与恢复) | 写入 SQLite，支持录制文件导出 CSV。暂停显示不影响录制。 |
+| [CANopen](docs/pc_upper_computer.md#canopen-对象字典) | 节点监视、对象字典、PDO 解码、SDO 读取与错误诊断。 |
 
-![open-can-link 系统全景](attachments/img.png)
+## 开发与验证
 
----
+[CH32 固件与台架脚本](software/ch32/can_bridge/README.md) · [桌面端构建](software/pc/README.md) · [自动发布](.github/workflows/desktop.yml) · [开发计划](docs/roadmap.md)
 
-## 硬件
+两组 V1.0 / V2.0 样板已在独立总线上完成四档速率双向收发、只听、周期任务、录制与回放验证。两次带序号的短测分别核对了 32,000 和 52,000 帧，均按序写盘。电气隔离性能、长期稳定性与真实驱动器兼容性仍需单独验证。[Windows 长时间测试记录](docs/windows_testing.md)保留了此前的丢帧情况。
 
-项目提供两套硬件方案，根据成本和功能需求选择。
+## 许可与商业使用
 
-### Open-CanLink Air · ESP32-S3-Zero 原型
-
-| 模块 | 型号 | 购买 |
-|------|------|------|
-| 主控 | [ESP32-S3-Zero](https://www.waveshare.net/shop/ESP32-S3-Zero.htm)（板载 WS2812） | 微雪 |
-| CAN 模块 | TJA1051T | [淘宝](https://item.taobao.com/item.htm?id=624503860089) |
-
-<table><tr>
-<td><img src="attachments/ESP32-S3-Zero-1.jpg" width="280"></td>
-<td><img src="attachments/can模块.webp" width="280"></td>
-</tr></table>
-
-**引脚连接：**
-
-```
-ESP32-S3 CAN_TX (GPIO4)  →  CAN 模块 TXD
-ESP32-S3 CAN_RX (GPIO5)  ←  CAN 模块 RXD
-ESP32-S3 GPIO6           →  CAN 模块 S   (LOW=正常, HIGH=静音)
-ESP32-S3 GPIO21          →  WS2812 LED   (状态指示)
-USB OTG (GPIO20/19)      →  USB-C 数据线  (CDC 虚拟串口)
-```
-
-### Open-CanLink USB · CH32V203C8T6
-
-[硬件与模型索引](hardware/ch32/README.md) · [V1.0 打印与装配](hardware/ch32/v1.0/structure/README.md) · [V2.0 打印与装配](hardware/ch32/v2.0/structure/README.md) · [V2.0 双色上盖 3MF](hardware/ch32/v2.0/structure/print/two_color/lid_A1mini_02.3mf)
-
-| 板型 | CAN 收发器 | 端子 | 120 Ω 终端 | 指示灯 |
-| --- | --- | --- | --- | --- |
-| V1.0 | TJA1051T | L、H、3、5、G | 固定接入 | PA7 |
-| V2.0 | CA-IF1051HS | L、H、G（隔离地） | 侧面 120R 开关 | PA8 状态灯、PB12 发送、PB13 接收 |
-
-> **V1.0 供电修订（2026-12-14）**。当前工程已将 U2（TJA1051T/3）的 VCC 和 C8 接入 USB VBUS 所在的 `+5V` 网络，并补齐 PCB 走线。此前导出的工程将 `5V` 与 `+5V` 分开，使用旧版实物时请核对 U2 供电。
->
-> V1.0 的 CAN_S 接 PA2，[CH32 固件](software/ch32/can_bridge/) 已适配。板载 R3（120 Ω）直接跨接 CANH 和 CANL，接入总线时请计入终端电阻。
-
-两版均使用 CH32V203C8T6（64 KiB Flash、20 KiB RAM），固件工作频率 96 MHz。CAN1 使用 PB9 发送、PB8 接收，PA2 控制静默模式。USB D−、D+ 分别接 PA11、PA12。USART1 的 TX、RX 分别为 PA9、PA10。V2.0 通过 PA4 读取板型分压，PB7 读取 MODE 开关。详见 [CH32 开发指南](software/ch32/can_bridge/README.md)。
-
----
-
-## 快速开始
-
-1. 已装桥接固件的模块可直接通过 USB 数据线连接电脑。空白板请按上方对应硬件指南烧录。
-2. 进入 [software/pc](software/pc/)，macOS 双击 `Open-CanLink.command`，Windows 双击 `Open-CanLink.bat`。也可从仓库根目录运行 `cd software/pc && uv run --locked python main.py`。
-3. 选择设备并连接，核对型号与版本。在 **CAN 收发** 中选择速率和模式，点击 **启动 CAN**。支持只听的 CH32 默认选中只听。两板独立互测时两端都要选择正常模式。
-
-## 通信协议
-
-在串口终端中每行发送一条 JSON 命令。查询设备和总线状态的示例如下。
-
-```jsonl
-{"cmd":"get_info"}
-{"cmd":"get_status"}
-```
-
-完整协议见 [docs/protocol.md](docs/protocol.md)。
-
----
-
-## 项目结构
-
-```
-open-can-link/
-├── docs/                     # 文档
-├── software/
-│   ├── esp32/                # ESP32-S3 固件（Air）
-│   │   ├── can_bridge/       # 综合桥接程序
-│   │   ├── components/       # 共享组件 (can_driver / usb_cdc / protocol)
-│   │   ├── test/             # 硬件模块测试
-│   │   └── ref/              # 参考代码
-│   ├── ch32/                 # CH32V203 固件（USB）
-│   │   ├── can_bridge/       # USB-CAN 固件与双板测试
-│   │   └── ref/              # 参考代码
-│   └── pc/                   # PC 上位机（两套硬件通用）
-├── hardware/ch32/            # 按 v1.0、v2.0 分版归档
-│   └── v2.0/                 # v1.0 采用相同目录结构
-│       ├── pcb/              # 电路资料
-│       └── structure/        # cad/、print/、preview/
-├── README.md
-└── CLAUDE.md
-```
-
----
-
-## 文档
-
-| 文档 | 说明 |
-|------|------|
-| [docs/protocol.md](docs/protocol.md) | JSON 通信协议 |
-| [docs/firmware.md](docs/firmware.md) | ESP32-S3 固件开发指南 |
-| [CH32 开发指南](software/ch32/can_bridge/README.md) | 编译、首次烧录、USB 恢复与台架测试 |
-| [docs/getting_started.md](docs/getting_started.md) | 详细上手教程 |
-| [docs/pc_upper_computer.md](docs/pc_upper_computer.md) | PC 上位机说明 |
-
----
-
-## 验证范围与后续计划
-
-CH32 双板已验证基础通信、录制、回放和模拟 CANopen 节点。真实驱动器的 EDS、对象量纲和长时间采集仍待验证。详见[软件开发计划与底盘需求评审](docs/roadmap.md)。
-
-**v0.3.3 使用提示**：扩展帧 ID 大于 0x7FF 时，上位机单停和“全部停止”都可能未生效。CH32 可用 `can_stop` 清除周期任务并停止 CAN，需核实设备确认和实际总线状态。停止发帧不能保证电机停转。
-
-[Windows 双板测试记录](docs/windows_testing.md)包含两小时高频采集中的丢帧数据。串口和电源管理调整后仍需重复耐久测试。
-
----
-
-## License
-
-MIT License
+- **原创软件和代码**采用 [MIT](LICENSE)，包括上位机、固件代码和建模脚本。第三方依赖与参考代码遵循各自的许可。
+- **原创硬件设计资料**采用 [CC BY-NC-SA 4.0](hardware/LICENSE)。在许可覆盖范围内，商业使用须另获授权，分享时须署名，发布改编资料须相同方式共享。详见[许可边界与商业授权入口](hardware/README.md)。

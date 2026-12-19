@@ -11,8 +11,8 @@ from ui.main_window import MainWindow
 
 def main():
     if sys.argv[1:] == ["--check-firmware"]:
-        from core.firmware import BUNDLED, versions
-        versions(BUNDLED.read_bytes())
+        from core.firmware import check_bundled
+        check_bundled()
         return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")

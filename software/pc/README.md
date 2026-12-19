@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | macOS | [Open-CanLink.command](Open-CanLink.command) | [Build.command](Build.command) | `dist/Open-CanLink.app` |
 | Windows | [Open-CanLink.bat](Open-CanLink.bat) | [Build.bat](Build.bat) | `dist/Open-CanLink.exe` |
+| Linux x64 | `uv run --locked python main.py` | `uv run --locked python tools/build.py --bundled` | `dist/Open-CanLink` |
 
 构建在对应目标系统上执行，推荐先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。脚本优先复用本机 .venv，构建环境缺依赖时由 uv 按 uv.lock 安装。首次安装需要联网。只运行源码也可用 Python 3.12+。请保留源码目录结构，桌面可创建快捷方式。分发时只需复制整个 .app 或单个 .exe，已内置 Python、Qt 和 CH32 升级包。
 
@@ -41,3 +42,21 @@ uv run python -m unittest discover -s tests       # 离线测试
 ```
 
 构建会检查型号、PCB 版本、入口、长度与 CRC32，随后运行成品的 `--check-firmware` 自检。升级时还会检查设备标识和重启后回报的版本。CRC32 不提供来源认证，请只用可信固件。脚本没有配置开发者签名或公证。
+
+## GitHub Actions 自动发布
+
+[Desktop 工作流](../../.github/workflows/desktop.yml) 使用 Python 3.12 和 `uv.lock`，在 Windows x64、macOS arm64 / x64、Linux x64 上分别运行桌面端离线测试。另在 Ubuntu 上运行 CH32 宿主测试。云端打包使用仓库内已验证的两份 IAP，不需要连接硬件或安装 WCH 工具链。
+
+- 与桌面、CH32 或流水线相关的主分支推送和 Pull Request 自动测试。
+- 在 **Actions → Desktop → Run workflow** 手动运行会额外构建原生应用，成品保存在该次运行的 Artifacts 中 7 天。手动运行不会创建 Release。
+- 正式发布前，更新 `pyproject.toml` 里的桌面版本，运行 `uv lock`，核对两份内置固件并提交。推送匹配的 `desktop-vX.Y.Z` 标签后，工作流会验证标签与版本一致，所有平台测试、构建和成品自检通过后，发布四份压缩包与 `SHA256SUMS.txt`。标签使用桌面版本，独立于 PCB 和固件。
+
+在已通过测试的提交上，从本目录执行以下命令。仅在准备发布新版本时推送标签。
+
+```sh
+version=$(uv run --locked python -c 'from core.version import APP_VERSION; print(APP_VERSION)')
+git tag -a "desktop-v$version" -m "Open-CanLink Desktop v$version"
+git push origin "refs/tags/desktop-v$version"
+```
+
+Windows 包解压后运行 EXE，macOS 解压后保留整个应用包。Linux x64 在 Ubuntu 24.04 构建，使用 `tar -xzf` 解压以保留执行权限，桌面环境需提供 Qt 所需的系统图形库。平台构建通过不代表各平台均已完成实物台架验证。

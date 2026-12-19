@@ -130,3 +130,9 @@ component_name/
 ## 协议
 
 详见 [docs/protocol.md](protocol.md)。设备上电后 CAN 默认停止，需要发送 `{"cmd":"can_start"}` 启动。
+
+## ESP32-S3-Zero 原型接线
+
+[ESP32-S3-Zero](https://www.waveshare.net/shop/ESP32-S3-Zero.htm) 配 TJA1051T 收发器。GPIO4、GPIO5 分别接 TXD、RXD，GPIO6 接 S（低电平正常，高电平静默）。GPIO21 驱动板载 WS2812，原生 USB D+ / D− 使用 GPIO20 / GPIO19。
+
+<img src="../attachments/ESP32-S3-Zero-1.jpg" width="260" alt="ESP32-S3-Zero 开发板"> <img src="../attachments/can模块.webp" width="260" alt="CAN 收发器模块">

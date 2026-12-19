@@ -1,4 +1,4 @@
-"""Build the native desktop distribution with one verified CH32 application."""
+"""Build the native desktop distribution with both verified CH32 applications."""
 import argparse
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rebuild", action="store_true", help="compile CH32 with WCH on macOS")
-    mode.add_argument("--bundled", action="store_true", help="use the checked-in IAP image")
+    mode.add_argument("--bundled", action="store_true", help="use the checked-in IAP images")
     mode.add_argument("--firmware", type=Path, help="sync a specific .iap file")
     args = parser.parse_args()
     if args.rebuild:

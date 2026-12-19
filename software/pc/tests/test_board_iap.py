@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from core import ch32_iap
-from core.firmware import BOARDS, BUNDLED, BUNDLED_V2, versions
+from core.firmware import BOARDS, BUNDLED, BUNDLED_V2, check_bundled, versions
 
 
 class BoardIapTests(unittest.TestCase):
@@ -14,6 +14,12 @@ class BoardIapTests(unittest.TestCase):
             other = b"OCL2" if key == b"OCL1" else b"OCL1"
             with self.assertRaises(ValueError):
                 versions(other + data[4:])
+
+    def test_both_bundled_slots_are_checked(self):
+        check_bundled()
+        for slot, other in (("BUNDLED", BUNDLED_V2), ("BUNDLED_V2", BUNDLED)):
+            with patch("core.firmware." + slot, other), self.assertRaises(ValueError):
+                check_bundled()
 
     def test_wrong_board_never_written(self):
         for path, key in ((BUNDLED, b"OCL2"), (BUNDLED_V2, b"OCL1")):
