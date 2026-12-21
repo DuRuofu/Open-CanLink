@@ -70,7 +70,9 @@ lid = lid.fuse(Part.Face(Part.makePolygon(wedge+[wedge[0]])).extrude(V(0,16,0)))
 lid=lid.cut(box(31.7,44.5,23.45,30.55,11.4,12.06))
 lid=lid.cut(box(18.95,25,1.45,5.15,11.4,12.06))
 base = base.cut(box(64,70,6.85,25.15,1.05,4))
-lid = lid.cut(box(63,70,7.12,24.88,0,10.43))
+# The mating plug has two raised latches reaching under the bezel.
+# Keep the entire socket mouth flush with the underside of the roof.
+lid = lid.cut(box(63,70,7.12,24.88,0,roof))
 
 # Four small seats. One datum, one diamond pin and two loose guides.
 for x in (3,62):
@@ -200,6 +202,8 @@ for x,y,r in ports:
 base,lid=base.removeSplitter(),lid.removeSplitter()
 checks=[('board',board),('USB plug',box(-18,-.94,9.95,22.05,-.12,6.48)),
         ('CAN plug',box(67.53,82,5,27,-2,13)),
+        # Swept clearance requirement, not a measured plug model.
+        ('CAN latch clearance',box(64.8,69,7.12,24.88,10.43,11.76)),
         ('jumper',box(19.1,24.85,1.65,4.95,1.61,11.9))]
 for x in switches:
     checks.append(('travel',box(x-2.02,x+2.02,-2,.45,2.16,3.20)))
