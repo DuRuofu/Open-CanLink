@@ -21,7 +21,7 @@
   <a href="https://github.com/DuRuofu/Open-CanLink/issues">反馈问题</a>
 </p>
 
-![Open-CanLink USB V2.0 双色外壳与板卡渲染图](hardware/ch32/v2.0/structure/preview/usb-v2.0.png)
+[![Open-CanLink USB V2.0 双色外壳与板卡渲染图](docs/images/usb-v2.0.jpg)](hardware/ch32/v2.0/structure/preview/usb-v2.0.png)
 
 **Open-CanLink USB V2.0** 通过 USB-C 将电脑接入经典 CAN 总线。配合桌面上位机，可实时监测机器人底盘报文、对比传感器信号，也可录制现场数据，离线分析信号变化。
 
