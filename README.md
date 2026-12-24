@@ -1,9 +1,6 @@
 <h1 align="center">Open-CanLink</h1>
 
-<p align="center">
-  <strong>跨平台 USB-CAN 调试工具</strong><br>
-  支持经典 CAN 报文收发、总线分析、波形回放与 CANopen 调试。
-</p>
+<p align="center"><strong>通用 USB-CAN 模块与跨平台调试软件</strong></p>
 
 <p align="center">
   <a href="https://github.com/DuRuofu/Open-CanLink/releases/latest"><img alt="最新桌面版" src="https://img.shields.io/github/v/release/DuRuofu/Open-CanLink?filter=desktop-v*&amp;label=Desktop&amp;color=087F72"></a>
@@ -21,14 +18,23 @@
   <a href="https://github.com/DuRuofu/Open-CanLink/issues">反馈问题</a>
 </p>
 
-[![Open-CanLink USB V2.0 双色外壳与板卡渲染图](docs/images/usb-v2.0.jpg)](hardware/ch32/v2.0/structure/preview/usb-v2.0.png)
+<p align="center">
+  <a href="hardware/ch32/v2.0/structure/preview/usb-v2.0.png">
+    <img src="https://raw.githubusercontent.com/DuRuofu/Open-CanLink/9d10ba7d38f0a2f3e33c09d91779ed0570f2c632/docs/images/usb-v2.0.jpg" width="840" alt="Open-CanLink USB V2.0 双色外壳与板卡渲染图">
+  </a>
+</p>
 
-**Open-CanLink USB V2.0** 通过 USB-C 将电脑接入经典 CAN 总线。配合桌面上位机，可实时监测机器人底盘报文、对比传感器信号，也可录制现场数据，离线分析信号变化。
+## 功能特性
 
-- **隔离 CAN 接口**　采用隔离电源和数字隔离器，三位插拔端子引出 CANL、CANH 和隔离地。拨动 120R 开关即可接入或断开终端电阻。
-- **经典 CAN 2.0A / 2.0B**　支持标准帧和扩展帧，速率可选 125、250、500 kbit/s 或 1 Mbit/s。当前硬件不支持 CAN FD。
-- **USB 固件升级**　桌面版内置两款 CH32 应用固件。已安装引导程序的设备可直接通过 USB 升级。
-- **可编程串口接口**　通过 USB CDC 交换逐行 JSON 消息，便于集成到自动化脚本和台架程序中。
+- **经典 CAN**　支持 CAN 2.0A/B 标准帧与扩展帧。
+- **总线速率**　支持 125、250、500 kbit/s 和 1 Mbit/s。
+- **电气隔离**　USB V2.0 采用隔离供电与信号隔离，配备 120 Ω 终端开关。
+- **报文收发**　支持只听、接收过滤、单帧发送和周期发送。
+- **总线分析**　按 ID 统计报文周期和抖动，估算总线负载。
+- **录制回放**　支持 SQLite 录制、CSV 导出和四路信号波形回放。
+- **CANopen**　支持节点监视、PDO 解码、EDS 导入和 SDO 读取。
+- **二次开发**　通过 USB 虚拟串口收发 JSON 指令与报文。
+- **固件升级**　CH32 模块支持通过上位机进行 USB IAP 升级。
 
 ## 下载桌面版
 
@@ -71,11 +77,11 @@
 
 ## 硬件选型
 
-| 版本 | 硬件配置 | 适合场景 |
+| 版本 | 主控 | 接口与配置 |
 | --- | --- | --- |
-| [**USB V2.0**](hardware/ch32/v2.0/pcb/README.md) | CH32V203、USB-C、隔离 CAN、可切换终端、独立收发灯 | 多设备调试、现场总线接入 |
-| [USB V1.0](hardware/ch32/v1.0/pcb/) | CH32V203、USB 公头、五位端子、固定 120 Ω 终端 | 独立台架的终端节点 |
-| [Air 原型](docs/esp32.md) | ESP32-S3 开发板与外接 CAN 收发器 | USB 桥接原型开发，无线功能规划中 |
+| [**USB V2.0**](hardware/ch32/v2.0/pcb/README.md) | CH32V203 | USB-C、隔离 CAN、三位插拔端子、可切换 120 Ω 终端 |
+| [USB V1.0](hardware/ch32/v1.0/pcb/) | CH32V203 | USB 公头、五位端子、固定 120 Ω 终端 |
+| [Air 原型](docs/esp32.md) | ESP32-S3 | USB CDC、外接 CAN 收发器，无线功能规划中 |
 
 ### USB V2.0 制作与装配
 
