@@ -2,7 +2,7 @@
 
 [硬件总览](../../README.md) · [外壳与装配](../structure/README.md) · [使用授权](../../../README.md)
 
-![USB V2.0 双色外壳与板卡渲染图](../structure/preview/usb-v2.0.png)
+![USB V2.0 双色外壳与板卡渲染图](../structure/preview/usb-v2.0.jpg)
 
 ## 制作文件
 

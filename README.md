@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="hardware/ch32/v2.0/structure/preview/usb-v2.0.png">
-    <img src="https://raw.githubusercontent.com/DuRuofu/Open-CanLink/9d10ba7d38f0a2f3e33c09d91779ed0570f2c632/docs/images/usb-v2.0.jpg" width="840" alt="Open-CanLink USB V2.0 双色外壳与板卡渲染图">
+  <a href="hardware/ch32/v2.0/structure/preview/usb-v2.0.jpg">
+    <img src="https://raw.githubusercontent.com/DuRuofu/Open-CanLink/master/hardware/ch32/v2.0/structure/preview/usb-v2.0.jpg" width="840" alt="Open-CanLink USB V2.0 双色外壳与板卡渲染图">
   </a>
 </p>
 
