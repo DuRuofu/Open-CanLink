@@ -6,7 +6,8 @@
 
 | 资料 | V1.0 · USB 公头、五位端子 | V2.0 · Type-C 母座、三位端子 |
 | --- | --- | --- |
-| 板卡 | [原理图](v1.0/pcb/open-can-link-ch32v203-v1.0-schematic.svg) · [嘉立创工程](v1.0/pcb/open-can-link-ch32v203-v1.0.epro2) | [原理图](v2.0/pcb/open-can-link-ch32v203-v2.0-schematic.svg) · 嘉立创工程尚未归档 |
+| 板卡 | [原理图](v1.0/pcb/open-can-link-ch32v203-v1.0-schematic.svg) · [嘉立创工程](v1.0/pcb/open-can-link-ch32v203-v1.0.epro2) | [原理图](v2.0/pcb/open-can-link-ch32v203-v2.0-schematic.svg) · [嘉立创工程](v2.0/pcb/open-can-link-ch32v203-v2.0.epro2) |
+| 制作资料 | 见嘉立创工程 | [BOM](v2.0/pcb/open-can-link-ch32v203-v2.0-bom.csv) · [Gerber](v2.0/pcb/open-can-link-ch32v203-v2.0-gerber.zip) · [制作指南](v2.0/pcb/README.md) |
 | 板卡模型 | [STEP](v1.0/structure/cad/open-can-link-ch32v203-v1.0.step) | [简化 STEP](v2.0/structure/cad/open-can-link-ch32v203-v2.0.step) |
 | 外壳设计 | [FreeCAD](v1.0/structure/cad/enclosure.FCStd) · [装配 STEP](v1.0/structure/cad/enclosure.step) | [FreeCAD](v2.0/structure/cad/enclosure.FCStd) · [装配 STEP](v2.0/structure/cad/enclosure.step) |
 | 单色打印 | [下壳](v1.0/structure/print/base.stl) + [通孔盖](v1.0/structure/print/lid.stl) 或 [薄窗盖](v1.0/structure/print/lid_diffuser.stl) | [下壳](v2.0/structure/print/base.stl) + [通孔盖](v2.0/structure/print/lid.stl) 或 [薄窗盖](v2.0/structure/print/lid_diffuser.stl) |

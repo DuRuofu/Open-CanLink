@@ -1,57 +1,12 @@
-# ESP32 固件
+# Open-CanLink Air · ESP32-S3 原型
 
-open-can-link 的 ESP32-S3 固件代码。
+当前使用原生 USB CDC 和外接 CAN 收发器。Wi-Fi 与浏览器访问处于[规划阶段](../../ROADMAP.md)。桌面端按设备能力开放操作，ESP32 不支持 CH32 的 USB IAP，桌面端也不为它启用周期任务。
 
-## 目录结构
+[接线、构建与烧录](../../docs/esp32.md) · [串口协议](../../docs/protocol.md)
 
-```
-software/esp32/
-├── components/              # 共享 ESP-IDF 组件
-│   ├── can_driver/          # TWAI 驱动封装
-│   ├── usb_cdc/             # USB CDC ACM 封装
-│   └── protocol/            # JSON 协议解析器
-├── test/                    # 硬件模块测试
-│   ├── twai_loopback/       # CAN 芯片测试
-│   └── usb_cdc_echo/        # USB 串口测试
-├── can_bridge/              # 综合桥接程序（生产固件）
-├── ref/                     # 参考代码（不参与编译）
-└── README.md                # 本文件
-```
-
-## 构建
-
-```bash
-# 在 ESP-IDF 6.0 环境中，选择要构建的程序：
-
-cd test/twai_loopback     # CAN 测试
-cd test/usb_cdc_echo      # USB 测试
-cd can_bridge             # 桥接程序
-
-# 首次构建
-idf.py set-target esp32s3
-idf.py build
-
-# 后续构建
-idf.py build
-
-# 烧录并查看日志
-idf.py -p /dev/cu.usbmodem* flash monitor
-```
-
-## 构建顺序建议
-
-1. `test/twai_loopback` — 先验证硬件
-2. `test/usb_cdc_echo` — 验证通信通道
-3. `can_bridge` — 集成所有功能
-
-## 引脚配置
-
-| 信号 | GPIO |
-|------|------|
-| CAN TX | GPIO4 |
-| CAN RX | GPIO5 |
-| CAN STB | GPIO6 |
-| USB DP | GPIO20 |
-| USB DM | GPIO19 |
-
-详见 [docs/firmware.md](../../docs/firmware.md)
+| 目录 | 用途 |
+| --- | --- |
+| [can_bridge](can_bridge/) | USB-CAN 桥接主程序 |
+| [components](components/) | TWAI、USB CDC 和 JSON 协议共享组件 |
+| [test/twai_loopback](test/twai_loopback/) | CAN 回环测试 |
+| [test/usb_cdc_echo](test/usb_cdc_echo/) | USB 串口回显测试 |

@@ -1,0 +1,66 @@
+name: Hardware
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['usb-hw-v2.0', 'usb-hw-v2.0.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check local documentation links
+        run: python3 tools/check_docs.py
+      - name: Validate and package hardware
+        run: |
+          tag=usb-hw-v2.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          python3 tools/package_hardware.py "$tag"
+          cd "dist/$tag"
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: usb-hardware
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: usb-hardware
+          path: release
+      - name: Publish hardware without changing the default desktop download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd "release/$GITHUB_REF_NAME"
+          sha256sum -c SHA256SUMS.txt
+          url="$GITHUB_SERVER_URL/$GH_REPO/tree/$GITHUB_REF_NAME"
+          cat > ../notes.md <<EOF
+          USB V2.0 硬件资料包包含嘉立创 EDA 工程、原理图、BOM、Gerber、FreeCAD 与 STEP 模型，以及 Rev C 单色和双色外壳打印文件。
+
+          [制作指南]($url/hardware/ch32/v2.0/pcb) · [打印与装配]($url/hardware/ch32/v2.0/structure) · [桌面版下载]($GITHUB_SERVER_URL/$GH_REPO/releases/latest)
+
+          原创硬件设计资料采用 [CC BY-NC-SA 4.0]($url/hardware) 许可，商业使用须另获授权。
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --latest=false --title "Open-CanLink USB Hardware ${GITHUB_REF_NAME#usb-hw-}" --notes-file ../notes.md "Open-CanLink-$GITHUB_REF_NAME.zip" SHA256SUMS.txt
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false

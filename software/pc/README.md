@@ -10,22 +10,13 @@
 | Windows | [Open-CanLink.bat](Open-CanLink.bat) | [Build.bat](Build.bat) | `dist/Open-CanLink.exe` |
 | Linux x64 | `uv run --locked python main.py` | `uv run --locked python tools/build.py --bundled` | `dist/Open-CanLink` |
 
-构建在对应目标系统上执行，推荐先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。脚本优先复用本机 .venv，构建环境缺依赖时由 uv 按 uv.lock 安装。首次安装需要联网。只运行源码也可用 Python 3.12+。请保留源码目录结构，桌面可创建快捷方式。分发时只需复制整个 .app 或单个 .exe，已内置 Python、Qt 和 CH32 升级包。
+构建在对应目标系统上执行，推荐先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。脚本优先复用本机 .venv，构建环境缺依赖时由 uv 按 uv.lock 安装。首次安装需要联网。只运行源码也可用 Python 3.12+。请保留源码目录结构，桌面可创建快捷方式。运行成品时保留整个 .app 或单个 .exe，已内置 Python、Qt 和 CH32 升级包。分发时请保留许可文件并核对[第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
-## 连接与升级
+## 使用设备
 
-- 选择设备并连接，悬停可看实际串口路径。上位机固定以 115200 打开 USB CDC，CAN 速率单独设置。从设备的 `get_info` 响应读取硬件型号、PCB 版本、固件版本。旧版固件省略的字段会显示“未上报”。PCB 版本是固件声明的适用板号。
-- 升级前会复核所选串口的 USB 位置。串口被其他位置的设备占用时，请刷新并重新选择。没有唯一序列号的同型号板卡在同一个 USB 插口互换时，位置检查无法区分它们。
-- 连接时会先请求停止 CAN。选择速率和工作模式后点击 **启动 CAN**。支持只听的 CH32 默认选中 **只听**，不会应答，也无法发送。两板互测时双方都选 **正常**。切换前先停止 CAN。未上报只听能力的固件只提供正常模式。
-- 周期任务要求 CH32 v0.4.0 及以上上报 periodic_v2。旧固件和 ESP32 的周期操作禁用。出现“状态未知”时请点 **全部停止** 并检查确认。不要用停止发送代替驱动器停机保护。
-- **周期发送** 展开周期配置和列表。右上角 **工具** 可刷新设备信息、查询总线状态。
-- 启动 CAN 后点击 **录制** 持续写入 SQLite。暂停、清表和切换页面不影响录制。**快照** 仅保存当前表格，完整 CSV 请使用 **工具 → 录制文件导出 CSV**。详见[录制与恢复](../../docs/pc_upper_computer.md#连续录制与恢复)。
-- **波形** 页支持[四路实时信号、单位换算及 SQLite 离线回放](../../docs/pc_upper_computer.md#波形与离线回放)。双击总线分析页的数据字节可以快速添加信号。离线回放期间禁用主动发送，包括快捷指令和 SDO。进入回放时会取消队列中待发的帧、周期启动和续约命令，已交给串口线程执行的写入无法撤回。若有周期任务或待确认的周期命令，进入回放时会请求停止 CAN。退出回放不会自动重启任务。
-- **总线分析** 页提供[ID 聚合、变化高亮、周期与抖动、接收负载估算和筛选导出](../../docs/pc_upper_computer.md#总线分析)。
-- **CANopen** 页提供[对象字典和 SDO 读取](../../docs/pc_upper_computer.md#canopen-对象字典)及[被动分析及离线脚本](../../docs/pc_upper_computer.md#canopen-被动分析)，可导入[示例 PDO 映射](examples/canopen-demo.json)。
-- 右上角 **外观** 支持跟随系统、浅色、深色，选择会保存在本机。
-- 连接 CH32 串口，等上位机识别板型后打开 **工具 → CH32 固件升级**，核对目标与版本后选择 **使用内置固件**。也可以选择本地 .iap。升级期间保持供电，完成后重新连接即可。已安装对应引导程序的 CH32V203C8 V1.0 和 V2.0 均支持此流程。ESP32 使用独立的固件下载方式。
-- 升级失败可重新选择同一 USB 设备和完整包进行恢复。首次安装和恢复说明见 [CH32 开发指南](../ch32/can_bridge/README.md)。
+[连接与排障](../../docs/getting_started.md) · [上位机手册](../../docs/pc_upper_computer.md) · [应用升级与恢复](../ch32/can_bridge/README.md#usb-升级)
+
+升级前会复核串口和 USB 位置。串口被其他位置的设备占用时，请刷新并重新选择。没有唯一序列号的同型号板卡在同一个 USB 插口互换时，位置检查无法区分它们。
 
 ## 维护固件和发版
 

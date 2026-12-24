@@ -1,11 +1,11 @@
 name: Desktop
 on:
   pull_request:
-    paths: ['software/pc/**', 'software/ch32/**', '.github/workflows/desktop.yml']
+    paths: ['THIRD_PARTY_NOTICES.md', 'software/pc/**', 'software/ch32/**', '.github/workflows/desktop.yml']
   push:
     branches: [master]
     tags: ['desktop-v*']
-    paths: ['software/pc/**', 'software/ch32/**', '.github/workflows/desktop.yml']
+    paths: ['THIRD_PARTY_NOTICES.md', 'software/pc/**', 'software/ch32/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
 permissions:
@@ -36,6 +36,9 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check bundled IAP images
+        working-directory: software/pc
+        run: python3 -c 'from core.firmware import check_bundled; check_bundled()'
       - name: CH32 host tests
         run: bash software/ch32/can_bridge/dev.sh test
 
@@ -89,7 +92,7 @@ jobs:
           cd dist
           name="Open-CanLink-v$VERSION-$PLATFORM"
           mkdir release
-          cp ../../../LICENSE .
+          cp ../../../LICENSE ../../../THIRD_PARTY_NOTICES.md .
           cat > README.md <<'NOTES'
           # Open-CanLink Desktop
 
@@ -97,17 +100,38 @@ jobs:
           首次连接请检查总线速率和终端电阻。监听已有网络请选只听，两板独立互测请双方都选正常模式。
           软件提供 CH32 V1.0 和 V2.0 的 USB IAP 应用升级包。请先连接并确认板型，空白板需要首次烧录。
           [快速上手](https://github.com/DuRuofu/Open-CanLink/blob/master/docs/getting_started.md) · [用户手册](https://github.com/DuRuofu/Open-CanLink/blob/master/docs/pc_upper_computer.md)
-          原创软件使用 MIT 许可。Qt、PySide6 和其他第三方依赖遵循各自许可。
+          原创软件使用 MIT 许可。第三方组件说明见 THIRD_PARTY_NOTICES.md。
           NOTES
           case "$PLATFORM" in
             macos-*)
               ditto -c -k --keepParent --sequesterRsrc Open-CanLink.app "release/$name.zip"
-              zip -q "release/$name.zip" LICENSE README.md ;;
+              zip -q "release/$name.zip" LICENSE README.md THIRD_PARTY_NOTICES.md ;;
             windows-x64)
-              python -m zipfile -c "release/$name.zip" Open-CanLink.exe LICENSE README.md ;;
+              python -m zipfile -c "release/$name.zip" Open-CanLink.exe LICENSE README.md THIRD_PARTY_NOTICES.md ;;
             linux-x64)
-              tar -czf "release/$name.tar.gz" Open-CanLink LICENSE README.md ;;
+              tar -czf "release/$name.tar.gz" Open-CanLink LICENSE README.md THIRD_PARTY_NOTICES.md ;;
           esac
+      - name: Check archive contents
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        run: |
+          python - <<'PY'
+          import os, pathlib, tarfile, zipfile
+          platform = os.environ["PLATFORM"]
+          app = {"windows-x64": "Open-CanLink.exe", "linux-x64": "Open-CanLink"}.get(
+              platform, "Open-CanLink.app/Contents/MacOS/Open-CanLink")
+          archive, = pathlib.Path("dist/release").iterdir()
+          if archive.suffix == ".zip":
+              with zipfile.ZipFile(archive) as z:
+                  if z.testzip():
+                      raise ValueError("Damaged ZIP")
+                  names = z.namelist()
+          else:
+              with tarfile.open(archive) as tar:
+                  names = tar.getnames()
+          missing = {app, "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"} - set(names)
+          if missing:
+              raise ValueError(f"Missing release files: {missing}")
+          PY
       - uses: actions/upload-artifact@v6
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:

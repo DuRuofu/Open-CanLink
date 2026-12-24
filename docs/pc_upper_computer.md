@@ -1,8 +1,8 @@
-# PC 上位机使用指南
+# Open-CanLink 上位机使用指南
 
 ## 启动与界面
 
-双击已构建的 Open-CanLink.app 或 Open-CanLink.exe 即可运行。源码启动、编译和内置固件同步见 [构建指南](../software/pc/README.md)。
+各平台下载与启动方式见[快速上手](getting_started.md)。源码启动、编译和内置固件同步见 [构建指南](../software/pc/README.md)。
 
 1. 左侧选择设备并点击 **连接**。CH32 在 Mac 上显示为 Open-CanLink · 114101 等，Windows 下显示为 Open-CanLink · COM7 等。悬停查看系统串口路径。数字来自系统端口名，换 USB 插口后可能变化。上位机以 115200 打开 USB CDC，实际 USB 传输速度不受这个值限制。上位机请求设备信息，识别到应用后请求停止 CAN。左侧显示硬件型号、PCB 版本、设备固件。CH32 v0.6.2 起连接识别时白灯短闪约 300 ms，随后恢复状态色。刷新设备信息不重复闪灯。
 2. 在 **CAN 收发** 页设置总线速率和工作模式，点击 **启动 CAN**。支持只听时默认选中 **只听**，固件禁止主动发送和 ACK。两板通信测试时两端都要选择 **正常**。切换模式前先停止 CAN。确认后可查看时间、ID、类型、DLC 和数据。可以暂停显示或导出 CSV。双击数据帧可填入发送区，DLC 为 0 时清空数据。远程帧不能直接复用，原有发送内容保持不变。
@@ -13,30 +13,7 @@
 
 断开时上位机会异步等待停止确认。若显示 **未确认停止 CAN**，请核实设备和总线状态；该次升级请求会取消。
 
-## 协议
-
-所有通信使用 JSON 协议，详见 [protocol.md](../docs/protocol.md)。
-
-上位机通过 `core/can_protocol.py` 模块处理所有 JSON 编解码：
-- `LineBuffer` 处理串口分包
-- `parse_message()` 解析设备→主机消息
-- `build_*()` 系列函数构建主机→设备命令
-
-## 扩展
-
-### 添加新标签页
-
-1. 在 `ui/tabs/` 创建新类，继承 `QWidget`
-2. 实现 `on_data_received(self, data)` 方法接收串口数据
-3. 在 `ui/main_window.py` 中导入并注册:
-```python
-from .tabs.my_tab import MyTab
-self.tab_widget.add_tab(MyTab(), "标签名")
-```
-
-### 添加新协议命令
-
-在 `core/can_protocol.py` 中添加 `build_xxx()` 函数和对应解析逻辑。
+周期任务需要设备支持 `periodic_v2`。旧固件和 ESP32 的周期操作禁用。若状态未知，请点击 **全部停止** 并核对设备确认。停止发帧不能替代驱动器的安全停机措施。
 
 ## 连续录制与恢复
 
